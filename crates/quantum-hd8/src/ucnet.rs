@@ -153,7 +153,10 @@ pub fn parse_pv(m: &Message) -> Option<(String, f64)> {
     let nul = m.payload.iter().position(|&b| b == 0)?;
     let rest = &m.payload[nul + 1..];
     let raw: [u8; 4] = rest.get(rest.len().checked_sub(4)?..)?.try_into().ok()?;
-    Some((String::from_utf8_lossy(&m.payload[..nul]).into_owned(), round4(f32::from_le_bytes(raw))))
+    Some((
+        String::from_utf8_lossy(&m.payload[..nul]).into_owned(),
+        round4(f32::from_le_bytes(raw)),
+    ))
 }
 
 /// A PL payload (parameter + label list), measured: path + 0x00 + u16 LE flag + f32 LE normalized value +
@@ -166,17 +169,25 @@ pub fn parse_pl(m: &Message) -> Option<(String, f64, Vec<String>)> {
     if blob.last() == Some(&0) {
         blob = &blob[..blob.len() - 1];
     }
-    let labels = String::from_utf8_lossy(blob).split('\n').map(str::to_owned).collect();
-    Some((String::from_utf8_lossy(&m.payload[..nul]).into_owned(), round4(value), labels))
+    let labels = String::from_utf8_lossy(blob)
+        .split('\n')
+        .map(str::to_owned)
+        .collect();
+    Some((
+        String::from_utf8_lossy(&m.payload[..nul]).into_owned(),
+        round4(value),
+        labels,
+    ))
 }
 
 /// The zlib-compressed JSON tree of a ZM/ZB payload. The leading u32 is NOT the length of the zlib body
 /// (measured): the whole remainder goes to zlib as-is.
 pub fn parse_state(m: &Message) -> Option<Value> {
     let mut raw = Vec::new();
-    flate2::read::ZlibDecoder::new(m.payload.get(4..)?).read_to_end(&mut raw).ok()?;
-    Some(
-        serde_json::from_slice(&raw)
-            .unwrap_or_else(|_| serde_json::json!({ "_raw": raw.iter().map(|&b| b as char).collect::<String>() })),
-    )
+    flate2::read::ZlibDecoder::new(m.payload.get(4..)?)
+        .read_to_end(&mut raw)
+        .ok()?;
+    Some(serde_json::from_slice(&raw).unwrap_or_else(
+        |_| serde_json::json!({ "_raw": raw.iter().map(|&b| b as char).collect::<String>() }),
+    ))
 }

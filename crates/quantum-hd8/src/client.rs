@@ -42,7 +42,8 @@ pub const ECHO_TOLERANCE: f64 = 1e-3;
 pub const NOOP_TOLERANCE: f64 = 1e-4;
 const INITIAL_FR_COUNTER: u16 = 1;
 
-pub const NOT_RESPONDING: &str = "ucdaemon did not answer: is Universal Control installed and its daemon running?";
+pub const NOT_RESPONDING: &str =
+    "ucdaemon did not answer: is Universal Control installed and its daemon running?";
 
 #[derive(Debug)]
 pub enum Error {
@@ -63,7 +64,9 @@ impl fmt::Display for Error {
         match self {
             Error::Io(e) => write!(f, "{e}"),
             Error::NotResponding => f.write_str(NOT_RESPONDING),
-            Error::WriteNotConfirmed(p) => write!(f, "{p}: the daemon did not confirm the write in 1 s"),
+            Error::WriteNotConfirmed(p) => {
+                write!(f, "{p}: the daemon did not confirm the write in 1 s")
+            }
             Error::SceneLoadTimeout(s) => write!(f, "scene {s}: no RecalledPreset in 3 s"),
             Error::Unknown(p) => write!(f, "unknown parameter: {p}"),
         }
@@ -104,7 +107,10 @@ struct Tcp {
 impl Conn for Tcp {
     fn send(&self, data: &[u8]) -> io::Result<()> {
         use std::io::Write;
-        self.write.lock().unwrap_or_else(|e| e.into_inner()).write_all(data)
+        self.write
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .write_all(data)
     }
 
     fn recv(&self, timeout: Duration) -> io::Result<Recv> {
@@ -115,7 +121,14 @@ impl Conn for Tcp {
         match s.read(&mut buf) {
             Ok(0) => Ok(Recv::Closed),
             Ok(n) => Ok(Recv::Data(buf[..n].to_vec())),
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(Recv::Timeout),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(Recv::Timeout)
+            }
             Err(e) => Err(e),
         }
     }
@@ -129,7 +142,10 @@ pub fn tcp_connector() -> Connector {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host}:{port}")))?;
         let s = TcpStream::connect_timeout(&addr, timeout)?;
         s.set_nodelay(true)?;
-        Ok(Arc::new(Tcp { write: Mutex::new(s.try_clone()?), read: Mutex::new(s) }) as Arc<dyn Conn>)
+        Ok(Arc::new(Tcp {
+            write: Mutex::new(s.try_clone()?),
+            read: Mutex::new(s),
+        }) as Arc<dyn Conn>)
     })
 }
 
@@ -138,7 +154,10 @@ pub fn daemon_ports_from(netstat: &str) -> Vec<u16> {
     let mut ports = Vec::new();
     for line in netstat.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.contains(&"LISTEN") && line.contains("ucdaemon") && cols.len() > 3 && cols[3].starts_with("127.0.0.1.")
+        if cols.contains(&"LISTEN")
+            && line.contains("ucdaemon")
+            && cols.len() > 3
+            && cols[3].starts_with("127.0.0.1.")
         {
             if let Some(port) = cols[3].rsplit('.').next().and_then(|p| p.parse().ok()) {
                 if !ports.contains(&port) {
@@ -171,7 +190,13 @@ pub fn flatten(tree: &Value) -> BTreeMap<String, Value> {
 }
 
 fn walk(node: &Value, prefix: &str, out: &mut BTreeMap<String, Value>) {
-    let join = |k: &str| if prefix.is_empty() { k.to_owned() } else { format!("{prefix}/{k}") };
+    let join = |k: &str| {
+        if prefix.is_empty() {
+            k.to_owned()
+        } else {
+            format!("{prefix}/{k}")
+        }
+    };
     if let Some(values) = node.get("values").and_then(Value::as_object) {
         for (k, v) in values {
             out.insert(join(k), v.clone());
@@ -190,7 +215,12 @@ fn parse_scene_list(m: &Message) -> Vec<String> {
         .get(14..)
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .and_then(|v| v.get("files").and_then(Value::as_array).cloned())
-        .map(|files| files.iter().filter_map(|f| f.get("name")?.as_str().map(str::to_owned)).collect())
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|f| f.get("name")?.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -255,7 +285,12 @@ pub struct Client {
 impl Client {
     /// A client for the real daemon: TCP, with discovery and the session cache in the home directory.
     pub fn new() -> Self {
-        Self::with(tcp_connector(), true, Box::new(daemon_ports), default_session_cache())
+        Self::with(
+            tcp_connector(),
+            true,
+            Box::new(daemon_ports),
+            default_session_cache(),
+        )
     }
 
     /// Everything injected (the tests): discovery only when asked for, and no cache unless given one.
@@ -293,7 +328,9 @@ impl Client {
     }
 
     fn conn(&self) -> Result<&Arc<dyn Conn>> {
-        self.conn.as_ref().ok_or_else(|| Error::Io(io::Error::new(io::ErrorKind::NotConnected, "not connected")))
+        self.conn
+            .as_ref()
+            .ok_or_else(|| Error::Io(io::Error::new(io::ErrorKind::NotConnected, "not connected")))
     }
 
     fn send(&self, data: &[u8]) -> Result<()> {
@@ -320,7 +357,11 @@ impl Client {
         let current = (self.port, self.device_cb);
         self.close();
         let mut ports = vec![self.port];
-        ports.extend((self.ports_finder)().into_iter().filter(|&p| p != self.port));
+        ports.extend(
+            (self.ports_finder)()
+                .into_iter()
+                .filter(|&p| p != self.port),
+        );
         let last = self.device_cb[2] as i32;
         let mut sessions: Vec<u8> = (0..=255).collect();
         sessions.sort_by_key(|&b| ((b as i32 - last).abs(), b));
@@ -343,8 +384,12 @@ impl Client {
     }
 
     fn load_session_cache(&mut self) {
-        let Some(path) = &self.session_cache else { return };
-        let Some(saved) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        let Some(path) = &self.session_cache else {
+            return;
+        };
+        let Some(saved) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         else {
             return;
         };
@@ -359,21 +404,41 @@ impl Client {
     }
 
     fn save_session_cache(&self) {
-        let Some(path) = &self.session_cache else { return };
+        let Some(path) = &self.session_cache else {
+            return;
+        };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         // A cache that cannot be written only costs a rescan.
-        let _ = std::fs::write(path, format!("{{\"port\": {}, \"session\": {}}}", self.port, self.device_cb[2]));
+        let _ = std::fs::write(
+            path,
+            format!(
+                "{{\"port\": {}, \"session\": {}}}",
+                self.port, self.device_cb[2]
+            ),
+        );
     }
 
     fn connect_once(&mut self) -> Result<()> {
         let conn = (self.connector)(&self.host, self.port, self.connect_timeout)?;
         self.conn = Some(conn);
         self.decoder = Decoder::new();
-        self.send(&ucnet::encode("UM", &UDP_DISCOVERY_PORT.to_le_bytes(), UM_CB))?;
-        self.send(&ucnet::encode("JM", &ucnet::json_payload(&subscribe_json()), self.device_cb))?;
-        self.send(&ucnet::encode("FR", &list_scenes(INITIAL_FR_COUNTER), self.device_cb))?;
+        self.send(&ucnet::encode(
+            "UM",
+            &UDP_DISCOVERY_PORT.to_le_bytes(),
+            UM_CB,
+        ))?;
+        self.send(&ucnet::encode(
+            "JM",
+            &ucnet::json_payload(&subscribe_json()),
+            self.device_cb,
+        ))?;
+        self.send(&ucnet::encode(
+            "FR",
+            &list_scenes(INITIAL_FR_COUNTER),
+            self.device_cb,
+        ))?;
 
         // State (ZM/ZB) and the scene list (FD) can arrive split across reads at any byte. Wait for both
         // under one deadline, so a daemon that answers state but never sends FD does not hang connect().
@@ -381,7 +446,11 @@ impl Client {
         let deadline = Instant::now() + self.connect_timeout;
         while !(got_state && got_scenes) {
             let left = deadline.saturating_duration_since(Instant::now());
-            let data = if left.is_zero() { Recv::Timeout } else { self.conn()?.recv(left)? };
+            let data = if left.is_zero() {
+                Recv::Timeout
+            } else {
+                self.conn()?.recv(left)?
+            };
             let Recv::Data(data) = data else {
                 if !got_state {
                     return Err(Error::NotResponding);
@@ -433,7 +502,10 @@ impl Client {
 
     /// A parameter's normalized value, from the state the daemon keeps sending.
     pub fn get(&self, path: &str) -> Result<f64> {
-        self.state.get(path).and_then(Value::as_f64).ok_or_else(|| Error::Unknown(path.to_owned()))
+        self.state
+            .get(path)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| Error::Unknown(path.to_owned()))
     }
 
     /// Write a normalized value and wait for the daemon's echo of it. A value the state already holds is
@@ -444,25 +516,41 @@ impl Client {
                 return Ok(current);
             }
         }
-        self.send(&ucnet::encode("PV", &ucnet::pv_payload(path, normalized as f32), self.device_cb))?;
+        self.send(&ucnet::encode(
+            "PV",
+            &ucnet::pv_payload(path, normalized as f32),
+            self.device_cb,
+        ))?;
         // A stale PV for the same path (re-sent by a recall in flight) updates the state but is not the echo.
         let echo = self.drain_until(
             |m| {
                 m.code == "PV"
-                    && ucnet::parse_pv(m).is_some_and(|(p, v)| p == path && (v - normalized).abs() < ECHO_TOLERANCE)
+                    && ucnet::parse_pv(m)
+                        .is_some_and(|(p, v)| p == path && (v - normalized).abs() < ECHO_TOLERANCE)
             },
             WRITE_TIMEOUT,
         )?;
-        echo.and_then(|m| ucnet::parse_pv(&m)).map(|(_, v)| v).ok_or_else(|| Error::WriteNotConfirmed(path.into()))
+        echo.and_then(|m| ucnet::parse_pv(&m))
+            .map(|(_, v)| v)
+            .ok_or_else(|| Error::WriteNotConfirmed(path.into()))
     }
 
     /// Load a stored scene and wait for RecalledPreset. With `keep_gains`, every analogue preamp gain the
     /// scene changed is put back: loading a scene resets the gains on the rig.
     pub fn load_scene(&mut self, name: &str, keep_gains: bool) -> Result<SceneLoad> {
-        let preset_file = if name.ends_with(".scene") { name.to_owned() } else { format!("{name}.scene") };
-        let gain_paths: Vec<String> = (1..=8).map(|ch| format!("line/ch{ch}/preampgain")).collect();
+        let preset_file = if name.ends_with(".scene") {
+            name.to_owned()
+        } else {
+            format!("{name}.scene")
+        };
+        let gain_paths: Vec<String> = (1..=8)
+            .map(|ch| format!("line/ch{ch}/preampgain"))
+            .collect();
         let before: Vec<(String, f64)> = if keep_gains {
-            gain_paths.iter().filter_map(|p| Some((p.clone(), self.get(p).ok()?))).collect()
+            gain_paths
+                .iter()
+                .filter_map(|p| Some((p.clone(), self.get(p).ok()?)))
+                .collect()
         } else {
             Vec::new()
         };
@@ -479,11 +567,16 @@ impl Client {
             ",",
             ": ",
         );
-        self.send(&ucnet::encode("JM", &ucnet::json_payload(&json), self.device_cb))?;
+        self.send(&ucnet::encode(
+            "JM",
+            &ucnet::json_payload(&json),
+            self.device_cb,
+        ))?;
         let recalled = self.drain_until(
             |m| {
                 m.code == "JM"
-                    && ucnet::parse_json(m).and_then(|j| j.get("id").cloned()) == Some(Value::from("RecalledPreset"))
+                    && ucnet::parse_json(m).and_then(|j| j.get("id").cloned())
+                        == Some(Value::from("RecalledPreset"))
             },
             SCENE_LOAD_TIMEOUT,
         )?;
@@ -493,7 +586,10 @@ impl Client {
         // The daemon re-sends every PV after RecalledPreset: read until the link is quiet before comparing.
         self.drain_quiet(self.scene_quiet, self.scene_settle_max)?;
 
-        let mut load = SceneLoad { preset_file, ..SceneLoad::default() };
+        let mut load = SceneLoad {
+            preset_file,
+            ..SceneLoad::default()
+        };
         for (path, b) in before {
             let Ok(a) = self.get(&path) else { continue };
             if a == b {
@@ -501,7 +597,9 @@ impl Client {
             }
             match self.set_raw(&path, b) {
                 Ok(_) => load.gains.push((path, b, a)),
-                Err(e @ Error::WriteNotConfirmed(_)) => load.failed.push((path, b, a, e.to_string())),
+                Err(e @ Error::WriteNotConfirmed(_)) => {
+                    load.failed.push((path, b, a, e.to_string()))
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -515,7 +613,9 @@ impl Client {
             if left.is_zero() {
                 return Ok(());
             }
-            let Recv::Data(data) = self.conn()?.recv(quiet.min(left))? else { return Ok(()) };
+            let Recv::Data(data) = self.conn()?.recv(quiet.min(left))? else {
+                return Ok(());
+            };
             for m in self.decoder.feed(&data) {
                 self.handle(&m);
             }
@@ -523,14 +623,20 @@ impl Client {
     }
 
     /// Read, keeping the state current, until `wanted` matches a message (returned) or the time is up.
-    fn drain_until(&mut self, wanted: impl Fn(&Message) -> bool, timeout: Duration) -> Result<Option<Message>> {
+    fn drain_until(
+        &mut self,
+        wanted: impl Fn(&Message) -> bool,
+        timeout: Duration,
+    ) -> Result<Option<Message>> {
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(None);
             }
-            let Recv::Data(data) = self.conn()?.recv(left)? else { return Ok(None) };
+            let Recv::Data(data) = self.conn()?.recv(left)? else {
+                return Ok(None);
+            };
             // Every message of the read updates the state, even those after the wanted one.
             let mut found = None;
             for m in self.decoder.feed(&data) {
@@ -546,7 +652,9 @@ impl Client {
     }
 
     fn start_keepalive(&mut self) {
-        let Some(conn) = self.conn.clone() else { return };
+        let Some(conn) = self.conn.clone() else {
+            return;
+        };
         let cb = self.device_cb;
         let (stop, wait) = mpsc::channel::<()>();
         let thread = thread::spawn(move || {
