@@ -1,3 +1,4 @@
+//! Responsibility: holds a device's own banks.
 //! A device's own banks.
 //!
 //! The same gear has the same knobs in every rig, so the map of what a device is worth belongs to its

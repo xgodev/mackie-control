@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "mackie-control"
 description = "A Mackie Control surface (SMC-Mixer) driving audio gear through a YAML profile"
 edition.workspace = true
@@ -26,3 +27,7 @@ plist.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

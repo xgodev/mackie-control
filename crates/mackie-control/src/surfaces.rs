@@ -1,3 +1,4 @@
+//! Responsibility: lists the control surfaces.
 //! Control surfaces: M-VAVE gear that *sends* control instead of processing audio. A surface speaks Mackie
 //! Control (`protocol`).
 

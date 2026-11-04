@@ -1,3 +1,4 @@
+//! Responsibility: groups the fader drivers.
 //! One driver per thing a fader can control. Each speaks its own dialect; the bridge only ever calls the
 //! [`Driver`] interface.
 //!

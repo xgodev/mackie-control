@@ -1,3 +1,4 @@
+//! Responsibility: persists where the rig was when the bridge stopped.
 //! Where the rig was when the bridge last stopped.
 //!
 //! The bridge is restarted all the time, and the HD 8 cannot say which scene it has loaded (measured

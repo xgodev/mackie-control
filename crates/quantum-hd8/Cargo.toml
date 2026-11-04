@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "quantum-hd8"
 description = "PreSonus Quantum HD 8 over UCNet: the ucdaemon client the mackie bridge drives"
 edition.workspace = true
@@ -13,3 +14,7 @@ flate2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

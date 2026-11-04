@@ -1,3 +1,4 @@
+//! Responsibility: speaks the Mackie Control protocol.
 //! Mackie Control: the language the SMC-Mixer speaks in DAW mode.
 //!
 //! Nothing here is M-EFCS -- this is the other protocol M-VAVE ships. It is plain MIDI: faders are 14-bit

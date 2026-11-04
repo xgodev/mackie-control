@@ -1,3 +1,4 @@
+//! Responsibility: runs the mackie command line.
 //! `mackie`: run a bridge, list surfaces, or watch what a surface sends.
 
 use std::process::ExitCode;

@@ -1,3 +1,4 @@
+//! Responsibility: frames UCNet messages.
 //! UCNet framing (the protocol Universal Control speaks to ucdaemon). Pure, no I/O.
 //!
 //! Framing is measured against a real capture (jpfaria/quantum-hd8 docs/protocol.md), not the public

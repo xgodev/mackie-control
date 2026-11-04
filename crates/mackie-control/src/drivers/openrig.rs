@@ -1,3 +1,4 @@
+//! Responsibility: drives OpenRig through its MCP server.
 //! OpenRig, through its MCP server (`http://127.0.0.1:4123`).
 //!
 //! A fader here is one strip of OpenRig's global mixer -- the level OpenRig sends to an output (FRFR,

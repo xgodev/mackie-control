@@ -1,3 +1,4 @@
+//! Responsibility: drives the USB pedals.
 //! The two USB pedals, through `xgodev/pedal-drivers`. What they have in common: they are often unplugged.
 //!
 //! A pedal that is not connected must not bring the bridge down, and must be picked up again once it is

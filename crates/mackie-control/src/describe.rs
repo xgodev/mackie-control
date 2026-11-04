@@ -1,3 +1,4 @@
+//! Responsibility: lists the configured devices.
 //! `mackie devices`: what is configured, and what it can load.
 //!
 //! Answers from the profile first and the gear second, so it works away from the rig: an unreachable

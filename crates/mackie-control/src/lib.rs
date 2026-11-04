@@ -1,3 +1,4 @@
+//! Responsibility: exposes the Mackie Control bridge.
 //! A Mackie Control surface (the M-VAVE SMC-Mixer) driving audio gear through a YAML profile.
 
 pub mod bridge;

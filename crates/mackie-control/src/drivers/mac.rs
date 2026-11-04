@@ -1,3 +1,4 @@
+//! Responsibility: drives macOS volume.
 //! macOS volume: the system output, and one application's own volume.
 
 use std::io::{BufRead, BufReader, Write};

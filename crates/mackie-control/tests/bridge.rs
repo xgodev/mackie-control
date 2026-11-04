@@ -1,6 +1,6 @@
 //! The bridge against a fake driver: takeover, solo, scenes, banks, lamps.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

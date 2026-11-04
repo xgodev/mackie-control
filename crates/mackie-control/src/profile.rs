@@ -1,3 +1,4 @@
+//! Responsibility: models the rig profile.
 //! The rig profile: what each fader and button of a bank is wired to.
 //!
 //! ```yaml

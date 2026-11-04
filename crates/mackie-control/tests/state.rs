@@ -1,6 +1,6 @@
 //! Where the rig was survives a restart, and remembering it changes nothing on the gear.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

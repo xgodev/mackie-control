@@ -1,3 +1,4 @@
+//! Responsibility: drives the Quantum HD 8 interface.
 //! PreSonus Quantum HD 8, through the `quantum-hd8` crate (UCNet).
 //!
 //! The HD 8 does not receive MIDI: a full sweep of CC, pitch bend and notes on both of its CoreMIDI ports

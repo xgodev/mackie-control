@@ -1,3 +1,4 @@
+//! Responsibility: keeps the bridge running as a macOS LaunchAgent.
 //! Keep the bridge running as a macOS LaunchAgent.
 //!
 //! Run from a terminal, the bridge dies with that terminal: on 2026-09-23 the laptop was moved, the

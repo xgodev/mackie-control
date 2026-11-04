@@ -1,3 +1,4 @@
+//! Responsibility: runs the bridge against real MIDI ports.
 //! Runs the bridge against real MIDI ports, until the process is stopped.
 //!
 //! The surface can go away under the loop: switching the SMC-Mixer off takes its port out of CoreMIDI
