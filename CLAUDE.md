@@ -105,3 +105,10 @@ app na minha maquina e reiniciar o servico".)
   Cargo.lock first (`scripts/update-libs.sh` before a build), and the commit carries
   the moved lock. **Why:** a Jam beta shipped a ruler four commits behind its `main`; the owner: "entre as
   dependencias do jovee nao pode ter trava por versao, sempre tem que ser a ultima versao da main".
+
+## OpenRig is now JoVee
+OpenRig does not exist any more: the app is **JoVee** (`xgodev/jovee`). Anything João
+sees (screens, mockups, docs, log lines) says JoVee; `openrig` survives only as an
+old driver/file name in the code until it is renamed.
+**Why:** (2026-11-28) the GUI mockup showed an "OpenRig" tab: "openrig nao existe
+mais.. ja disse".

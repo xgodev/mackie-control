@@ -51,7 +51,7 @@ def panel(look):
     return f'''
 <div class="pop win {look}">
   <div class="hdr pophdr">
-    <div class="tabs"><span class="tab on">UC</span><span class="tab">OpenRig</span><span class="tab">Mac</span></div>
+    <div class="tabs"><span class="tab on">UC</span><span class="tab">JoVee</span><span class="tab">Mac</span></div>
     <span class="sp"></span><span class="dot" style="--c:var(--ok)"></span>
     <span class="gh">{ic("gear")}</span>
   </div>
@@ -111,7 +111,7 @@ def editor(look):
   <div class="set">
     <div class="snav">
       <div class="grp">Banks</div>
-      <div class="it on">UC</div><div class="it">OpenRig</div><div class="it">Mac</div>
+      <div class="it on">UC</div><div class="it">JoVee</div><div class="it">Mac</div>
       <div class="it">{ic("plus")}</div>
       <div class="grp">Every bank</div>
       <div class="it">Knobs</div><div class="it">Transport</div>
