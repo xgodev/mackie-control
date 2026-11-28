@@ -78,6 +78,27 @@ impl Output for midir::MidiOutputConnection {
     }
 }
 
+/// CoreMIDI updates a process's list of ports only while that process runs its run loop, and the bridge
+/// never does: a surface paired over Bluetooth after the bridge started stayed invisible for three days
+/// while a new process listed it (measured 2026-11-28). Running the loop for a moment before each look
+/// lets the pending notifications in.
+#[cfg(target_os = "macos")]
+fn refresh_ports() {
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+        fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after_source: u8) -> i32;
+    }
+    // SAFETY: kCFRunLoopDefaultMode is a constant CFString owned by CoreFoundation, and running the current
+    // thread's run loop for a bounded time has no other precondition.
+    unsafe {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, 0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn refresh_ports() {}
+
 fn port_names<T: midir::MidiIO>(io: &T) -> Result<Vec<String>, String> {
     io.ports().iter().map(|p| io.port_name(p).map_err(|e| e.to_string())).collect()
 }
@@ -91,10 +112,12 @@ fn port<T: midir::MidiIO>(io: &T, name: &str) -> Result<T::Port, String> {
 
 impl Midi for CoreMidi {
     fn input_names(&mut self) -> Result<Vec<String>, String> {
+        refresh_ports();
         port_names(&midir::MidiInput::new("mackie-control").map_err(|e| e.to_string())?)
     }
 
     fn output_names(&mut self) -> Result<Vec<String>, String> {
+        refresh_ports();
         port_names(&midir::MidiOutput::new("mackie-control").map_err(|e| e.to_string())?)
     }
 

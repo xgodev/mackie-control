@@ -343,3 +343,12 @@ behind a shim that logs each start:
 
 A script costs ~1 ms against ~117 ms. The host's memory settles at ~40 MB
 (24 MB at the start, flat from 12 000 to 30 000 scripts).
+
+## A surface that connects after the bridge (2026-11-28)
+
+CoreMIDI updates a process's port list only while that process runs its run loop. The bridge never ran
+one, so an SMC-Mixer paired over Bluetooth after the service started stayed invisible: three days of
+"waiting for a MIDI port" while `mackie ports`, a new process, listed it. Measured with two probes: a
+lister creating a fresh `midir` client every second never saw a virtual source another process created;
+the same lister running `CFRunLoopRunInMode` for 50 ms before each look saw it within a second.
+`CoreMidi::input_names`/`output_names` now run the loop for that moment first.
