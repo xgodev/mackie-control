@@ -290,16 +290,41 @@ fn fill_panel(panel: &Panel, s: &Snapshot) {
     }
 }
 
-/// Under the icon, centred on it.
+/// Under the icon, centred on it, placed before it is shown.
+///
+/// Shown first and moved after, the window opened on whichever screen it was last on, was measured at that
+/// screen's scale, and then landed across two screens of different scale: macOS sent scale changes back
+/// and forth and the main thread spun on them, the panel stuck empty (measured 2026-11-28, `sample`).
 fn show_panel(panel: &Panel, icon: tray_icon::Rect) {
-    let _ = panel.show();
-    let width = panel.window().size().width as f64;
-    let x = icon.position.x + icon.size.width as f64 / 2.0 - width / 2.0;
+    let window = panel.window();
+    let logical = window.size().width as f64 / window.scale_factor() as f64;
+    let icon_scale = window
+        .with_winit_window(|w| {
+            w.available_monitors()
+                .find(|m| {
+                    let (p, s) = (m.position(), m.size());
+                    let (x, y) = (icon.position.x, icon.position.y);
+                    x >= p.x as f64
+                        && x < (p.x + s.width as i32) as f64
+                        && y >= p.y as f64
+                        && y < (p.y + s.height as i32) as f64
+                })
+                .map(|m| m.scale_factor())
+        })
+        .flatten()
+        .unwrap_or(window.scale_factor() as f64);
+    let x = icon.position.x + icon.size.width as f64 / 2.0 - logical * icon_scale / 2.0;
     let y = icon.position.y + icon.size.height as f64 + 4.0;
-    panel.window().set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
-    panel.window().with_winit_window(|w| w.focus_window());
-    let size = panel.window().size();
-    eprintln!("panel: shown at {x:.0},{y:.0}, {}x{}, visible {}", size.width, size.height, panel.window().is_visible());
+    window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let _ = panel.show();
+    window.with_winit_window(|w| w.focus_window());
+    let size = window.size();
+    eprintln!(
+        "panel: shown at {x:.0},{y:.0}, {}x{}, scale {icon_scale}, visible {}",
+        size.width,
+        size.height,
+        window.is_visible()
+    );
 }
 
 fn show_hud(hud: &Hud, text: &HudText) {
