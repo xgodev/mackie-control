@@ -61,11 +61,28 @@ impl Bridge {
                     self.run_command(&cmd, &kind);
                 }
             }
+            Command::Switch(i) => self.flip_switch(i),
             Command::Knob(n, value) => {
                 if let Some(dest) = self.knob(n) {
                     self.write(&dest, value);
                 }
             }
+        }
+    }
+
+    /// Flip the bank device's own switch number i. A refusal is a log line and nothing else moves.
+    fn flip_switch(&mut self, i: usize) {
+        let Some(name) = self.device() else { return };
+        let Ok(drv) = self.driver(&name) else { return };
+        let Some(&(label, target)) = drv.switches().get(i) else { return };
+        let flipped = drv.toggle(target);
+        match flipped {
+            Ok(on) => {
+                self.log(&format!("  -> {name} {label}: {}", if on { "on" } else { "off" }));
+                let place = self.base().name.to_uppercase();
+                self.changes.push(Change { place, label: label.into(), reading: Reading::On(on) });
+            }
+            Err(e) => self.log(&format!("  !! {name} {label}: {e}")),
         }
     }
 }

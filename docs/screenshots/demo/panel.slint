@@ -6,6 +6,7 @@ export component PanelDemo inherits Panel {
     bank: 0;
     scenes: ["Rehearsal", "Recording", "Live"];
     scene: 0;
+    switches: [{ label: "Bypass", on: false, known: true }];
     device: "Quantum HD 8";
     strips: [
         { fader: 1, label: "MAIN", value: 0.72, known: true },

@@ -25,6 +25,8 @@ pub struct Gear {
     pub commands: bool,
     pub ran: Vec<(String, String)>,
     pub buttons: &'static [(&'static str, &'static str)],
+    /// The device's own on/off settings, as (label, target).
+    pub switches: &'static [(&'static str, &'static str)],
     /// This target's toggle fails.
     pub refuse_toggle: Option<String>,
     /// Reads fail.
@@ -61,6 +63,7 @@ impl Default for Gear {
             commands: false,
             ran: Vec::new(),
             buttons: &[("rec", "scene")], // like a mixer: R loads a stored scene
+            switches: &[],
             refuse_toggle: None,
             blind: false,
             reads: Vec::new(),
@@ -114,6 +117,10 @@ impl Driver for FakeDriver {
 
     fn buttons(&self) -> &'static [(&'static str, &'static str)] {
         self.gear.get().buttons
+    }
+
+    fn switches(&self) -> &'static [(&'static str, &'static str)] {
+        self.gear.get().switches
     }
 
     fn live_faders(&mut self, _which: &str) -> Result<BTreeMap<u32, LiveFader>> {

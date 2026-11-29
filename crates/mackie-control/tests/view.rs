@@ -10,7 +10,7 @@ use mackie_control::bridge::Factory;
 use mackie_control::profile::parse_str;
 use mackie_control::protocol as p;
 use mackie_control::view::snapshot;
-use mackie_view::{Change, Command, Reading, Snapshot};
+use mackie_view::{Change, Command, Reading, Snapshot, Switch};
 
 fn factory(fake: &Fake) -> Factory {
     let f = fake.clone();
@@ -187,4 +187,37 @@ fn the_panel_sets_a_knob() {
     let (mut b, _) = bridge(&yaml, &fake);
     b.apply(Command::Knob(1, 0.7));
     assert_eq!(fake.value("phones"), 0.7);
+}
+
+#[test]
+fn the_snapshot_shows_the_switches_of_the_device_as_it_reads_them() {
+    let fake = Fake::new();
+    fake.get().switches = &[("Bypass", "bypass")];
+    fake.set("bypass", 1.0);
+    let (b, _) = bridge(SCENES_PROFILE, &fake);
+    let s = shot(SCENES_PROFILE, &fake, &b);
+    assert_eq!(s.switches, [Switch { label: "Bypass".into(), on: Some(true) }]);
+}
+
+#[test]
+fn a_switch_the_panel_flips_is_toggled_on_the_device_and_is_a_change() {
+    let fake = Fake::new();
+    fake.get().switches = &[("Bypass", "bypass")];
+    fake.set("bypass", 0.0);
+    let (mut b, _) = bridge(SCENES_PROFILE, &fake);
+    b.apply(Command::Switch(0));
+    assert_eq!(fake.value("bypass"), 1.0);
+    assert_eq!(b.take_changes(), [Change { place: "HD 8".into(), label: "Bypass".into(), reading: Reading::On(true) }]);
+}
+
+#[test]
+fn a_switch_the_device_refuses_is_a_log_line_and_nothing_else() {
+    let fake = Fake::new();
+    fake.get().switches = &[("Bypass", "bypass")];
+    fake.get().refuse_toggle = Some("bypass".into());
+    let (mut b, lines) = bridge(SCENES_PROFILE, &fake);
+    b.apply(Command::Switch(0));
+    b.apply(Command::Switch(5)); // no such switch
+    assert!(b.take_changes().is_empty());
+    assert!(logged(&lines).iter().any(|l| l.contains("!! fake Bypass")));
 }

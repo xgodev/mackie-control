@@ -2,7 +2,13 @@
 
 import { Neon } from "theme.slint";
 import { Icons, Icon } from "icons.slint";
-import { IconButton, Tabs, Fader, Knob } from "controls.slint";
+import { IconButton, Tabs, Fader, Knob, Pill } from "controls.slint";
+
+export struct SwitchData {
+    label: string,
+    on: bool,
+    known: bool,
+}
 
 export struct StripData {
     fader: int,
@@ -78,6 +84,7 @@ export component Panel inherits Window {
     in property <int> bank;
     in property <[string]> scenes;
     in property <int> scene: -1;
+    in property <[SwitchData]> switches;
     in property <string> device;
     in property <[StripData]> strips;
     in property <string> player;
@@ -94,6 +101,7 @@ export component Panel inherits Window {
     in property <bool> can-edit;
     callback pick-bank(int);
     callback pick-scene(int);
+    callback flip-switch(int);
     callback fader-moved(int, float);
     callback mute(int);
     callback solo(int);
@@ -155,7 +163,7 @@ export component Panel inherits Window {
             Rectangle { y: parent.height - 1px; height: 1px; background: Neon.hdr-edge; }
         }
         // scene
-        if root.scenes.length > 0: Rectangle {
+        if root.scenes.length > 0 || root.switches.length > 0: Rectangle {
             height: 68px;
             HorizontalLayout {
                 padding-left: 20px;
@@ -163,7 +171,8 @@ export component Panel inherits Window {
                 spacing: 12px;
                 alignment: stretch;
                 Text {
-                    text: (root.device == "" ? "SCENE" : root.device.to-uppercase() + " SCENE");
+                    text: root.scenes.length == 0 ? root.device.to-uppercase()
+                        : (root.device == "" ? "SCENE" : root.device.to-uppercase() + " SCENE");
                     font-size: 18px;
                     font-weight: 600;
                     letter-spacing: 1.6px;
@@ -171,7 +180,8 @@ export component Panel inherits Window {
                     vertical-alignment: center;
                     accessible-role: none;
                 }
-                VerticalLayout {
+                if root.scenes.length == 0: Rectangle { horizontal-stretch: 1; }
+                if root.scenes.length > 0: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
                     select := Rectangle {
@@ -242,6 +252,15 @@ export component Panel inherits Window {
                                 }
                             }
                         }
+                    }
+                }
+                for sw[i] in root.switches: VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        text: sw.label;
+                        on: sw.on;
+                        known: sw.known;
+                        clicked => { root.flip-switch(i); }
                     }
                 }
                 if root.can-save-scene: VerticalLayout {

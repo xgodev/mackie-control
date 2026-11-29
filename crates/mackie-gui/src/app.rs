@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mackie_ui_hud::Hud;
-use mackie_ui_panel::{Panel, StripData};
+use mackie_ui_panel::{Panel, StripData, SwitchData};
 use mackie_view::{Change, Command, Snapshot};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::event_loop::EventLoop;
@@ -213,6 +213,8 @@ fn wire_panel(panel: &Panel, pending: &Rc<RefCell<Vec<Command>>>) {
     let send = push(pending);
     panel.on_pick_scene(move |i| send(Command::Scene(i as usize)));
     let send = push(pending);
+    panel.on_flip_switch(move |i| send(Command::Switch(i as usize)));
+    let send = push(pending);
     panel.on_fader_moved(move |n, v| send(Command::Fader(n as u32, v as f64)));
     let send = push(pending);
     panel.on_mute(move |n| send(Command::Mute(n as u32)));
@@ -260,6 +262,14 @@ fn fill_panel(panel: &Panel, s: &Snapshot) {
         panel.set_scenes(m);
     }
     panel.set_scene(s.scene.map(|i| i as i32).unwrap_or(-1));
+    let switches: Vec<SwitchData> = s
+        .switches
+        .iter()
+        .map(|sw| SwitchData { label: sw.label.as_str().into(), on: sw.on == Some(true), known: sw.on.is_some() })
+        .collect();
+    if let Some(m) = sync(panel.get_switches(), switches) {
+        panel.set_switches(m);
+    }
     let strips: Vec<StripData> = s
         .strips
         .iter()

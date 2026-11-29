@@ -101,6 +101,12 @@ pub trait Driver: Send {
         Ok(None)
     }
 
+    /// On/off settings of the device itself, as (label, target): the panel shows them on the bank of this
+    /// device, reads them with read() and flips them with toggle().
+    fn switches(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     fn scenes(&mut self) -> Result<Vec<String>> {
         Ok(Vec::new())
     }

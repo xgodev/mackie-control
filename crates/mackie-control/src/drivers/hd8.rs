@@ -36,6 +36,10 @@ use crate::profile::Destination;
 pub const STALE_RETRY: f64 = 10.0;
 /// Seconds a path's sends may go unanswered before a write waits for its echo.
 pub const CONFIRM_WITHIN: f64 = 1.0;
+/// The switch target for Mixer Bypass: on while `global/mixerMode` is 0. Writing the mode is echoed in
+/// about 100 ms both ways and leaves the aux values where they were (measured 2026-11-29, `docs/bridge.md`).
+pub const BYPASS: &str = "bypass";
+const MIXER_MODE: &str = "global/mixerMode";
 
 /// The part of `quantum_hd8::Client` the driver uses, so the tests can hand it a fake.
 pub trait Client: Send {
@@ -188,6 +192,13 @@ impl Driver for Hd8 {
     }
 
     fn read(&mut self, target: &str) -> Result<Option<f64>> {
+        if target == BYPASS {
+            let mode = self.retry(|c| {
+                c.catch_up()?;
+                c.get(MIXER_MODE)
+            })?;
+            return Ok(Some(if mode < 0.5 { 1.0 } else { 0.0 }));
+        }
         let now = self.retry(|c| {
             c.catch_up()?;
             c.get(target)
@@ -200,6 +211,9 @@ impl Driver for Hd8 {
     }
 
     fn write(&mut self, target: &str, value: f64) -> Result<()> {
+        if target == BYPASS {
+            return self.retry(|c| c.set_raw(MIXER_MODE, if value >= 0.5 { 0.0 } else { 1.0 }));
+        }
         let v = value.clamp(0.0, 1.0);
         let now = (self.clock)();
         if self.refused.get(target).is_some_and(|at| now - at < STALE_RETRY) {
@@ -239,9 +253,18 @@ impl Driver for Hd8 {
     }
 
     fn toggle(&mut self, target: &str) -> Result<bool> {
+        if target == BYPASS {
+            let bypass = self.read(BYPASS)? == Some(1.0);
+            self.write(BYPASS, if bypass { 0.0 } else { 1.0 })?;
+            return Ok(!bypass);
+        }
         let on = self.retry(|c| c.get(target))? >= 0.5;
         self.retry(|c| c.set_raw(target, if on { 0.0 } else { 1.0 }))?;
         Ok(!on)
+    }
+
+    fn switches(&self) -> &'static [(&'static str, &'static str)] {
+        &[("Bypass", BYPASS)]
     }
 
     fn scenes(&mut self) -> Result<Vec<String>> {

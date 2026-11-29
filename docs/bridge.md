@@ -63,7 +63,13 @@ Measured 2026-09-23, after the Mac was moved and the mixer reconnected:
   `aux/ch10/volume` logged "did not confirm" with `global/mixerMode = 0`, while
   a fresh connection on the same session got `global/ledBrightness` echoed in
   18 ms and the tree still listed the aux values. Read `global/mixerMode` before
-  blaming the session. (`netstat -anv` columns 7 and 8 are lifetime rx/tx bytes,
+  blaming the session.
+- Mixer Bypass can be switched from the panel (the **BYPASS** pill on the HD 8
+  bank, issue #8). Measured 2026-11-29 on a fresh connection: writing
+  `global/mixerMode` 1 (mixer) and then 0 (Bypass) was echoed in 102 ms and
+  95 ms, and `aux/ch10/volume` read the same value (0.7275) before and after
+  both writes. The driver exposes it as the switch target `bypass`, on while
+  `global/mixerMode` is 0. (`netstat -anv` columns 7 and 8 are lifetime rx/tx bytes,
   not queues: they do not show a daemon falling behind.)
 
 ### What the HD 8 accepts, per channel

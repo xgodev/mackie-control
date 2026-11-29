@@ -42,6 +42,38 @@ export component IconButton inherits Rectangle {
     ]
 }
 
+// An on/off setting of the device, as a pill with its name: accent outline and text while on.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> known: true;
+    callback clicked;
+    height: 36px;
+    min-width: label.preferred-width + 32px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.on ? Neon.accent : Neon.line;
+    background: root.on ? Neon.accent-soft : touch.has-hover ? Neon.surf-hi : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text.to-uppercase();
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 1.4px;
+        color: !root.known ? Neon.ink-4 : root.on ? Neon.accent : Neon.ink-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // Upper-case tabs with a 2px accent underline on the open one.
 export component Tabs inherits HorizontalLayout {
     in property <[string]> items;

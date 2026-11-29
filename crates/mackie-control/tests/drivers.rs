@@ -209,6 +209,27 @@ fn hd8_toggle_flips_and_reports() {
 }
 
 #[test]
+fn hd8_bypass_is_on_while_the_mixer_mode_is_zero_and_flips_it() {
+    // Measured 2026-11-29: global/mixerMode 0 is Mixer Bypass, 1 the mixer; both writes are echoed.
+    let c = FakeClient::new(Writes::Land);
+    c.ucd.lock().unwrap().values.insert("global/mixerMode".into(), 0.0);
+    let mut d = hd8_on(&c);
+    assert_eq!(d.switches(), [("Bypass", hd8::BYPASS)]);
+    assert_eq!(d.read(hd8::BYPASS).unwrap(), Some(1.0));
+    assert!(!d.toggle(hd8::BYPASS).unwrap());
+    assert_eq!(c.value("global/mixerMode"), 1.0);
+    assert!(d.toggle(hd8::BYPASS).unwrap());
+    assert_eq!(c.value("global/mixerMode"), 0.0);
+}
+
+#[test]
+fn hd8_bypass_the_daemon_does_not_confirm_is_an_error_not_a_panic() {
+    let c = FakeClient::new(Writes::Stale);
+    c.ucd.lock().unwrap().values.insert("global/mixerMode".into(), 1.0);
+    assert!(hd8_on(&c).toggle(hd8::BYPASS).is_err());
+}
+
+#[test]
 fn hd8_scenes_lose_the_extension_and_keep_gains() {
     let c = FakeClient::new(Writes::Land);
     let mut d = hd8_on(&c);

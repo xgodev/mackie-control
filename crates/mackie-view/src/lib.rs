@@ -16,6 +16,14 @@ pub struct Strip {
     pub soloed: bool,
 }
 
+/// An on/off setting of the bank's device itself (the HD 8's Mixer Bypass), as the panel draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Switch {
+    pub label: String,
+    /// None when the device cannot say right now.
+    pub on: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Snapshot {
     pub banks: Vec<String>,
@@ -29,6 +37,8 @@ pub struct Snapshot {
     /// The target the transport drives (an app name), when one is bound.
     pub player: Option<String>,
     pub playing: Option<bool>,
+    /// The device's own switches, in the driver's order.
+    pub switches: Vec<Switch>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,4 +68,6 @@ pub enum Command {
     Scene(usize),
     Transport(String),
     Knob(u32, f64),
+    /// Flip the bank device's switch at this position in [`Snapshot::switches`].
+    Switch(usize),
 }

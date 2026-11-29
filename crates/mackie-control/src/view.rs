@@ -14,7 +14,7 @@ use crate::bridge::Factory;
 use crate::describe::most_common;
 use crate::drivers::Driver;
 use crate::profile::{Destination, Profile};
-use mackie_view::{Snapshot, Strip};
+use mackie_view::{Snapshot, Strip, Switch};
 
 /// What only the bridge knows about the bank on screen.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -93,12 +93,24 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
     let playing = first.as_ref().and_then(|c| {
         driver(&c.driver, drivers, factory).and_then(|d| d.playing(c.target.as_deref().unwrap_or("")).ok().flatten())
     });
+    let device = bank.driver.clone().or_else(|| most_common(facts.faders.values().map(|d| d.driver.as_str())));
     let scenes = if bank.scenes.is_empty() {
-        let device = bank.driver.clone().or_else(|| most_common(facts.faders.values().map(|d| d.driver.as_str())));
-        device.and_then(|name| driver(&name, drivers, factory)?.scenes().ok()).unwrap_or_default()
+        device.as_ref().and_then(|name| driver(name, drivers, factory)?.scenes().ok()).unwrap_or_default()
     } else {
         bank.scenes.clone()
     };
+    let switches = device
+        .and_then(|name| driver(&name, drivers, factory))
+        .map(|d| {
+            d.switches()
+                .iter()
+                .map(|&(label, target)| Switch {
+                    label: label.into(),
+                    on: d.read(target).ok().flatten().map(|v| v >= 0.5),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Snapshot {
         banks: shown.iter().filter_map(|&i| profile.banks.get(i)).map(|b| b.name.clone()).collect(),
         bank: shown.iter().position(|&i| i == facts.bank).unwrap_or(0),
@@ -109,5 +121,6 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
         transport: bound.iter().map(|(k, _)| k.clone()).collect(),
         player: first.and_then(|c| c.target),
         playing,
+        switches,
     }
 }
