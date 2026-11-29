@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 
 use mackie_control::describe::{describe, main_driver, Drivers};
 use mackie_control::run::{find_port, run, CoreMidi, Deps, Midi};
-use mackie_control::{defaults, drivers, profile, protocol, service, surfaces};
+use mackie_control::{defaults, drivers, gui, profile, protocol, service, surfaces};
 
 #[derive(Parser)]
 #[command(name = "mackie", version, about = "A Mackie Control surface driving audio gear through a YAML profile")]
@@ -25,6 +25,9 @@ enum Cmd {
         /// Exact MIDI port, when the surface's hint is not enough.
         #[arg(long)]
         port: Option<String>,
+        /// Also show the menu bar icon, its panel and the HUD.
+        #[arg(long)]
+        gui: bool,
     },
     /// Control surfaces this program knows.
     Surfaces,
@@ -134,7 +137,8 @@ fn service_cmd(action: &str, profile: Option<&str>) -> Result<(), String> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.cmd {
-        Cmd::Bridge { profile, port } => run(&profile, port.as_deref(), Deps::real()),
+        Cmd::Bridge { profile, port, gui: false } => run(&profile, port.as_deref(), Deps::real()),
+        Cmd::Bridge { profile, port, gui: true } => gui::run(&profile, port.as_deref()),
         Cmd::Surfaces => {
             surfaces_list();
             Ok(())

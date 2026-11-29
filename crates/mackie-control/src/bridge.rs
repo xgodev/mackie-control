@@ -14,6 +14,7 @@ pub use transport_note::*;
 mod finish_flash;
 #[allow(unused_imports)]
 pub use finish_flash::*;
+mod panel;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
@@ -23,6 +24,7 @@ use crate::drivers::{self, Driver, Unsupported};
 use crate::profile::{Bank, Command, Destination, Profile};
 use crate::protocol::{self, Button, Event, Out};
 use crate::state::State;
+use mackie_view::{Change, Reading};
 
 /// s: a fader sends ~40 messages/s, so write only the last.
 pub const INTERVAL: f64 = 0.03;
@@ -77,8 +79,10 @@ pub struct Bridge {
     /// Last position seen per fader.
     pub last_seen: HashMap<(usize, u8), f64>,
     pending: Vec<(u8, f64)>,
-    /// Encoder detents waiting for the next drain.
-    nudges: Vec<(Destination, i32)>,
+    /// Encoder detents waiting for the next drain, with the knob that turned first.
+    nudges: Vec<(Destination, u8, i32)>,
+    /// What the surface did since the GUI last asked, for its HUD.
+    changes: Vec<Change>,
     /// Bank index -> faders a live bank has now.
     live: HashMap<usize, BTreeMap<u32, Destination>>,
     /// Ask the live bank's driver on the next tick.

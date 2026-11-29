@@ -40,6 +40,7 @@ impl Bridge {
             last_seen: HashMap::new(),
             pending: Vec::new(),
             nudges: Vec::new(),
+            changes: Vec::new(),
             live: HashMap::new(),
             live_due: true,
             live_at: 0.0,
@@ -272,6 +273,7 @@ impl Bridge {
             return false;
         }
         self.set_scene_index(Some(i));
+        self.changes.push(Change { place: "SCENE".into(), label: names[i].clone(), reading: Reading::Picked });
         self.live_due = true; // a live bank's faders follow its scene
         self.soloed = None;
         self.muted_before.clear();
@@ -291,6 +293,7 @@ impl Bridge {
         self.took_over.clear();
         let line = format!("** bank {}/{}: {}", i + 1, self.profile.banks.len(), self.base().name);
         self.log(&line);
+        self.changes.push(Change { place: "BANK".into(), label: self.base().name.clone(), reading: Reading::Picked });
         self.push_state();
         self.flash_bank();
     }

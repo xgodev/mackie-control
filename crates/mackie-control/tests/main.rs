@@ -16,3 +16,4 @@ mod script_host;
 mod service;
 mod state;
 mod surface_port;
+mod view;

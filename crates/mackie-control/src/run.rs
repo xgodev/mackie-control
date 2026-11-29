@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +21,8 @@ use crate::defaults::expand;
 use crate::profile::{load_profile, Profile};
 use crate::state::{default_path, State};
 use crate::surfaces;
+use crate::view::Facts;
+use mackie_view::{Change, Command};
 
 /// s between reads of the surface.
 pub const POLL: f64 = 0.005;
@@ -153,6 +155,16 @@ pub struct Deps {
     /// Ask "is it playing?" from a thread of its own.
     pub transport: bool,
     pub load: Loader,
+    /// The GUI, when there is one: it gets the facts and the changes, and sends commands.
+    pub panel: Option<Panel>,
+}
+
+/// The bridge's end of the GUI link.
+pub struct Panel {
+    /// Rewritten every [`INTERVAL`]; the GUI reads it to build its snapshot.
+    pub facts: Arc<Mutex<Facts>>,
+    pub changes: Sender<Change>,
+    pub commands: Receiver<Command>,
 }
 
 impl Deps {
@@ -168,6 +180,7 @@ impl Deps {
             factory: Box::new(|| Box::new(|name: &str| crate::drivers::build(name))),
             transport: true,
             load: Box::new(load_profile),
+            panel: None,
         }
     }
 }
@@ -293,6 +306,17 @@ fn read_until_gone(
                 (deps.log)(&format!("  !! {msg:02x?}: {why}"));
             }
         }
+        if let Some(panel) = &deps.panel {
+            for command in panel.commands.try_iter() {
+                bridge.apply(command);
+            }
+        }
+        // Taken even with no GUI, or they would pile up for the life of the bridge.
+        for change in bridge.take_changes() {
+            if let Some(panel) = &deps.panel {
+                drop(panel.changes.send(change));
+            }
+        }
         send_all(out, bridge);
         bank.store(bridge.bank_index, Ordering::Relaxed);
         if !(deps.sleep)(POLL) {
@@ -304,6 +328,9 @@ fn read_until_gone(
             drained = 0.0;
             bridge.tick();
             send_all(out, bridge);
+            if let Some(panel) = &deps.panel {
+                *panel.facts.lock().unwrap() = bridge.facts();
+            }
         }
         if since >= deps.watch {
             since = 0.0;

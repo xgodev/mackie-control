@@ -1,0 +1,20 @@
+[package]
+autotests = false
+name = "mackie-gui"
+description = "The mackie-control menu bar icon, its panel and the HUD"
+publish = false
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mackie-view.workspace = true
+mackie-ui-panel = { path = "../mackie-ui-panel" }
+mackie-ui-hud = { path = "../mackie-ui-hud" }
+slint.workspace = true
+tray-icon = "0.21"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

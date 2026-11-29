@@ -1,0 +1,324 @@
+// Responsibility: the panel under the menu bar icon -- banks, scene, faders, player and knob.
+
+import { Neon } from "theme.slint";
+import { Icons, Icon } from "icons.slint";
+import { IconButton, Tabs, Fader, Knob } from "controls.slint";
+
+export struct StripData {
+    fader: int,
+    label: string,
+    value: float,
+    known: bool,
+    muted: bool,
+    soloed: bool,
+}
+
+component Strip inherits VerticalLayout {
+    in property <StripData> data;
+    callback moved(float);
+    callback mute();
+    callback solo();
+    width: 72px;
+    spacing: 12px;
+    alignment: start;
+    Text {
+        text: root.data.label.to-uppercase();
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 1.8px;
+        color: Neon.ink-2;
+        horizontal-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Fader {
+            value: root.data.value;
+            known: root.data.known;
+            dim: root.data.muted;
+            label: root.data.label;
+            moved(v) => { root.moved(v); }
+        }
+    }
+    Text {
+        text: root.data.known ? round(root.data.value * 100) : "—";
+        font-family: Neon.mono;
+        font-size: 14px;
+        color: root.data.soloed ? Neon.accent : Neon.ink;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        IconButton {
+            kind: "ring";
+            size: 28px;
+            line: Icons.mute;
+            label: "Mute " + root.data.label;
+            checkable: true;
+            bad: root.data.muted;
+            clicked => { root.mute(); }
+        }
+        IconButton {
+            kind: "ring";
+            size: 28px;
+            line: Icons.solo;
+            label: "Solo " + root.data.label;
+            checkable: true;
+            lit: root.data.soloed;
+            clicked => { root.solo(); }
+        }
+    }
+}
+
+export component Panel inherits Window {
+    in property <[string]> banks;
+    in property <int> bank;
+    in property <[string]> scenes;
+    in property <int> scene: -1;
+    in property <string> device;
+    in property <[StripData]> strips;
+    in property <string> player;
+    in property <bool> playing;
+    in property <bool> has-rewind;
+    in property <bool> has-play;
+    in property <bool> has-forward;
+    in property <bool> has-knob;
+    in property <int> knob-number: 1;
+    in property <string> knob-label;
+    in property <float> knob-value;
+    in property <bool> knob-known;
+    in property <bool> can-save-scene;
+    in property <bool> can-edit;
+    callback pick-bank(int);
+    callback pick-scene(int);
+    callback fader-moved(int, float);
+    callback mute(int);
+    callback solo(int);
+    callback transport(string);
+    callback knob-moved(float);
+    callback save-scene();
+    callback edit();
+    callback dismiss();
+
+    title: "mackie-control";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Neon.body;
+    default-font-size: 18px;
+    width: max(520px, root.strips.length * 84px + 40px);
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(ev) => {
+            if ev.text == Key.Escape {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        background: Neon.surf;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Neon.line;
+        clip: true;
+    VerticalLayout {
+        // header
+        Rectangle {
+            height: 60px;
+            background: Neon.hdr;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 8px;
+                spacing: 14px;
+                Tabs {
+                    items: root.banks;
+                    current: root.bank;
+                    picked(i) => { root.pick-bank(i); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.can-edit: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        line: Icons.gear;
+                        label: "Edit profile";
+                        clicked => { root.edit(); }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Neon.hdr-edge; }
+        }
+        // scene
+        if root.scenes.length > 0: Rectangle {
+            height: 68px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
+                alignment: stretch;
+                Text {
+                    text: (root.device == "" ? "SCENE" : root.device.to-uppercase() + " SCENE");
+                    font-size: 18px;
+                    font-weight: 600;
+                    letter-spacing: 1.6px;
+                    color: Neon.ink-3;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    select := Rectangle {
+                        height: 36px;
+                        border-radius: 18px;
+                        background: #ffffff08;
+                        border-width: 1px;
+                        border-color: Neon.line;
+                        accessible-role: combobox;
+                        accessible-label: "Scene";
+                        accessible-value: root.scene >= 0 ? root.scenes[root.scene] : "";
+                        accessible-action-default => { picker.show(); }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 14px;
+                            spacing: 10px;
+                            Text {
+                                text: root.scene >= 0 ? root.scenes[root.scene] : "—";
+                                font-weight: 500;
+                                color: Neon.ink;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                accessible-role: none;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Icon { width: 14px; height: 14px; line: Icons.chev; tint: Neon.ink-3; }
+                            }
+                        }
+                        TouchArea {
+                            clicked => { picker.show(); }
+                        }
+                        picker := PopupWindow {
+                            y: parent.height + 4px;
+                            width: parent.width;
+                            close-policy: close-on-click-outside;
+                            Rectangle {
+                                background: Neon.surf-hi;
+                                border-radius: 12px;
+                                border-width: 1px;
+                                border-color: Neon.line;
+                                VerticalLayout {
+                                    padding: 6px;
+                                    accessible-role: list;
+                                    for s[i] in root.scenes: Rectangle {
+                                        height: 36px;
+                                        border-radius: 8px;
+                                        background: i == root.scene ? Neon.accent-soft : row.has-hover ? Neon.surf : transparent;
+                                        accessible-role: list-item;
+                                        accessible-label: s;
+                                        accessible-item-selectable: true;
+                                        accessible-item-selected: i == root.scene;
+                                        accessible-item-index: i;
+                                        accessible-item-count: root.scenes.length;
+                                        accessible-action-default => { root.pick-scene(i); picker.close(); }
+                                        Text {
+                                            x: 12px;
+                                            text: s;
+                                            color: i == root.scene ? Neon.accent : Neon.ink;
+                                            vertical-alignment: center;
+                                            accessible-role: none;
+                                        }
+                                        row := TouchArea {
+                                            clicked => { root.pick-scene(i); picker.close(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.can-save-scene: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: "out";
+                        line: Icons.plus;
+                        label: "Save scene";
+                        clicked => { root.save-scene(); }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Neon.line-soft; }
+        }
+        // faders
+        if root.strips.length > 0: Rectangle {
+            HorizontalLayout {
+                padding: 20px;
+                padding-bottom: 16px;
+                alignment: space-between;
+                for st in root.strips: Strip {
+                    data: st;
+                    moved(v) => { root.fader-moved(st.fader, v); }
+                    mute => { root.mute(st.fader); }
+                    solo => { root.solo(st.fader); }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Neon.line-soft; }
+        }
+        // player and knob
+        if root.player != "" || root.has-knob: HorizontalLayout {
+            padding: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 10px;
+            Text {
+                text: root.player;
+                font-weight: 600;
+                color: Neon.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.has-rewind: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    kind: "out";
+                    line: Icons.prev-line;
+                    fill: Icons.prev-fill;
+                    label: "Previous";
+                    clicked => { root.transport("rewind"); }
+                }
+            }
+            if root.has-play: IconButton {
+                kind: "pri";
+                size: 40px;
+                fill: root.playing ? Icons.pause-fill : Icons.play-fill;
+                label: root.playing ? "Pause" : "Play";
+                clicked => { root.transport("play"); }
+            }
+            if root.has-forward: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    kind: "out";
+                    line: Icons.next-line;
+                    fill: Icons.next-fill;
+                    label: "Next";
+                    clicked => { root.transport("forward"); }
+                }
+            }
+            if root.has-knob: Knob {
+                value: root.knob-value;
+                known: root.knob-known;
+                label: root.knob-label;
+                moved(v) => { root.knob-moved(v); }
+            }
+        }
+    }
+    }
+}

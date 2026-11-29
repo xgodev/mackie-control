@@ -1,0 +1,293 @@
+//! Responsibility: the windows and the menu bar icon on the main thread, and the thread that reads the gear.
+//!
+//! The panel reads the gear only while it is open, on a thread of its own, so nothing here ever waits on a
+//! driver. Commands from the panel are gathered and sent every [`TICK`], a drag as its last value.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use mackie_ui_hud::Hud;
+use mackie_ui_panel::{Panel, StripData};
+use mackie_view::{Change, Command, Snapshot};
+use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::winit::event_loop::EventLoop;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
+use slint::{ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel};
+use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+use crate::shown::{coalesce, HudText, Player};
+
+/// How often the main thread looks at what came in.
+const TICK: Duration = Duration::from_millis(30);
+/// How often an open panel reads the gear again.
+const REFRESH: Duration = Duration::from_millis(500);
+/// How long the HUD stays before it fades, and how long the fade takes.
+const HUD_HOLD: Duration = Duration::from_millis(1500);
+const HUD_FADE: Duration = Duration::from_millis(450);
+/// A click on the icon right after the panel lost focus is the click that closed it.
+const REOPEN_GUARD: Duration = Duration::from_millis(300);
+/// Gap between the HUD and the screen's top-right corner, in logical pixels.
+const HUD_MARGIN: f64 = 16.0;
+const MENU_BAR: f64 = 30.0;
+
+/// Builds the function that reads the gear. It runs on the reader thread, where the drivers live.
+pub type Reader = Box<dyn FnOnce() -> Box<dyn FnMut() -> Snapshot> + Send>;
+
+/// What ties the windows to the bridge.
+pub struct Link {
+    pub reader: Reader,
+    pub changes: Receiver<Change>,
+    pub commands: Sender<Command>,
+}
+
+/// Run the menu bar icon, the panel and the HUD until the process ends. Call it from the main thread.
+pub fn run(link: Link) -> Result<(), String> {
+    select_backend()?;
+    let panel = Panel::new().map_err(|e| e.to_string())?;
+    let hud = Hud::new().map_err(|e| e.to_string())?;
+
+    let open = Arc::new(AtomicBool::new(false));
+    let (refresh, refreshed) = channel::<()>();
+    let (snapshots, snapshot) = channel::<Snapshot>();
+    spawn_reader(link.reader, open.clone(), refreshed, snapshots);
+
+    let pending: Rc<RefCell<Vec<Command>>> = Rc::default();
+    wire_panel(&panel, &pending);
+    let closed_at: Rc<RefCell<Option<Instant>>> = Rc::default();
+    {
+        let open = open.clone();
+        let closed_at = closed_at.clone();
+        panel.window().on_winit_window_event(move |window, event| {
+            if let WindowEvent::Focused(false) = event {
+                let _ = window.hide();
+                open.store(false, Ordering::Relaxed);
+                *closed_at.borrow_mut() = Some(Instant::now());
+            }
+            EventResult::Propagate
+        });
+    }
+
+    let (clicks, clicked) = channel::<TrayIconEvent>();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        let _ = clicks.send(event);
+    }));
+    // The icon has to be made once the event loop runs.
+    let tray: Rc<RefCell<Option<TrayIcon>>> = Rc::default();
+    {
+        let tray = tray.clone();
+        slint::Timer::single_shot(Duration::ZERO, move || match make_tray() {
+            Ok(icon) => *tray.borrow_mut() = Some(icon),
+            Err(e) => eprintln!("menu bar icon: {e}"),
+        });
+    }
+
+    let hud_since: Rc<RefCell<Option<Instant>>> = Rc::default();
+    let timer = slint::Timer::default();
+    {
+        let panel = panel.as_weak();
+        let hud = hud.as_weak();
+        timer.start(slint::TimerMode::Repeated, TICK, move || {
+            let (Some(panel), Some(hud)) = (panel.upgrade(), hud.upgrade()) else { return };
+            for event in clicked.try_iter() {
+                if let TrayIconEvent::Click {
+                    rect,
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    let just_closed = closed_at.borrow().is_some_and(|t| t.elapsed() < REOPEN_GUARD);
+                    if open.load(Ordering::Relaxed) {
+                        let _ = panel.hide();
+                        open.store(false, Ordering::Relaxed);
+                    } else if !just_closed {
+                        show_panel(&panel, rect);
+                        open.store(true, Ordering::Relaxed);
+                        let _ = refresh.send(());
+                    }
+                }
+            }
+            if let Some(last) = link.changes.try_iter().last() {
+                show_hud(&hud, &HudText::of(&last));
+                *hud_since.borrow_mut() = Some(Instant::now());
+                if open.load(Ordering::Relaxed) {
+                    let _ = refresh.send(());
+                }
+            }
+            fade_hud(&hud, &hud_since);
+            if let Some(s) = snapshot.try_iter().last() {
+                fill_panel(&panel, &s);
+            }
+            let sent = std::mem::take(&mut *pending.borrow_mut());
+            if !sent.is_empty() {
+                for command in coalesce(sent) {
+                    let _ = link.commands.send(command);
+                }
+                let _ = refresh.send(());
+            }
+        });
+    }
+    slint::run_event_loop_until_quit().map_err(|e| e.to_string())?;
+    drop(tray);
+    Ok(())
+}
+
+/// No Dock icon, and windows that do not take focus unless asked.
+fn select_backend() -> Result<(), String> {
+    let mut builder = EventLoop::with_user_event();
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Accessory);
+    }
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .with_winit_event_loop_builder(builder)
+        .with_winit_window_attributes_hook(|a| a.with_active(false).with_transparent(true))
+        .select()
+        .map_err(|e| e.to_string())
+}
+
+fn spawn_reader(reader: Reader, open: Arc<AtomicBool>, refreshed: Receiver<()>, snapshots: Sender<Snapshot>) {
+    std::thread::spawn(move || {
+        let mut read = reader();
+        loop {
+            match refreshed.recv_timeout(REFRESH) {
+                Ok(()) => {
+                    // A burst of requests is one read.
+                    while refreshed.try_recv().is_ok() {}
+                }
+                Err(RecvTimeoutError::Timeout) if open.load(Ordering::Relaxed) => {}
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if snapshots.send(read()).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+fn wire_panel(panel: &Panel, pending: &Rc<RefCell<Vec<Command>>>) {
+    let push = |pending: &Rc<RefCell<Vec<Command>>>| {
+        let pending = pending.clone();
+        move |c: Command| pending.borrow_mut().push(c)
+    };
+    let send = push(pending);
+    panel.on_pick_bank(move |i| send(Command::Bank(i as usize)));
+    let send = push(pending);
+    panel.on_pick_scene(move |i| send(Command::Scene(i as usize)));
+    let send = push(pending);
+    panel.on_fader_moved(move |n, v| send(Command::Fader(n as u32, v as f64)));
+    let send = push(pending);
+    panel.on_mute(move |n| send(Command::Mute(n as u32)));
+    let send = push(pending);
+    panel.on_solo(move |n| send(Command::Solo(n as u32)));
+    let send = push(pending);
+    panel.on_transport(move |kind| send(Command::Transport(kind.to_string())));
+    let send = push(pending);
+    let knob = panel.as_weak();
+    panel.on_knob_moved(move |v| {
+        let n = knob.upgrade().map(|p| p.get_knob_number()).unwrap_or(1);
+        send(Command::Knob(n as u32, v as f64))
+    });
+    let weak = panel.as_weak();
+    panel.on_dismiss(move || {
+        if let Some(p) = weak.upgrade() {
+            let _ = p.hide();
+        }
+    });
+}
+
+fn fill_panel(panel: &Panel, s: &Snapshot) {
+    let names = |v: &[String]| -> ModelRc<SharedString> {
+        ModelRc::new(VecModel::from(v.iter().map(SharedString::from).collect::<Vec<_>>()))
+    };
+    panel.set_banks(names(&s.banks));
+    panel.set_bank(s.bank as i32);
+    panel.set_scenes(names(&s.scenes));
+    panel.set_scene(s.scene.map(|i| i as i32).unwrap_or(-1));
+    let strips: Vec<StripData> = s
+        .strips
+        .iter()
+        .map(|st| StripData {
+            fader: st.fader as i32,
+            label: st.label.as_str().into(),
+            value: st.value.unwrap_or(0.0) as f32,
+            known: st.value.is_some(),
+            muted: st.muted,
+            soloed: st.soloed,
+        })
+        .collect();
+    panel.set_strips(ModelRc::new(VecModel::from(strips)));
+    let player = Player::of(s);
+    panel.set_player(player.name.into());
+    panel.set_playing(player.playing);
+    panel.set_has_rewind(player.rewind);
+    panel.set_has_play(player.play);
+    panel.set_has_forward(player.forward);
+    panel.set_has_knob(player.knob.is_some());
+    if let Some(k) = player.knob {
+        panel.set_knob_number(k.fader as i32);
+        panel.set_knob_label(k.label.into());
+        panel.set_knob_value(k.value.unwrap_or(0.0) as f32);
+        panel.set_knob_known(k.value.is_some());
+    }
+}
+
+/// Under the icon, centred on it.
+fn show_panel(panel: &Panel, icon: tray_icon::Rect) {
+    let _ = panel.show();
+    let width = panel.window().size().width as f64;
+    let x = icon.position.x + icon.size.width as f64 / 2.0 - width / 2.0;
+    let y = icon.position.y + icon.size.height as f64 + 4.0;
+    panel.window().set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    panel.window().with_winit_window(|w| w.focus_window());
+}
+
+fn show_hud(hud: &Hud, text: &HudText) {
+    hud.set_where(text.place.as_str().into());
+    hud.set_what(text.what.as_str().into());
+    hud.set_name(text.name.as_str().into());
+    hud.set_reading(text.reading.as_str().into());
+    hud.set_unit(text.unit.as_str().into());
+    hud.set_has_level(text.level.is_some());
+    hud.set_level(text.level.unwrap_or(0.0) as f32);
+    hud.set_visible_now(true);
+    let _ = hud.show();
+    hud.window().with_winit_window(|w| {
+        let _ = w.set_cursor_hittest(false);
+        let Some(screen) = w.current_monitor().or_else(|| w.primary_monitor()) else { return };
+        let scale = screen.scale_factor();
+        let width = w.outer_size().width as f64;
+        let x = screen.position().x as f64 + screen.size().width as f64 - width - HUD_MARGIN * scale;
+        let y = screen.position().y as f64 + (MENU_BAR + HUD_MARGIN) * scale;
+        w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y));
+    });
+}
+
+fn fade_hud(hud: &Hud, since: &Rc<RefCell<Option<Instant>>>) {
+    let Some(t) = *since.borrow() else { return };
+    let elapsed = t.elapsed();
+    if elapsed > HUD_HOLD + HUD_FADE {
+        let _ = hud.hide();
+        *since.borrow_mut() = None;
+    } else if elapsed > HUD_HOLD {
+        hud.set_visible_now(false);
+    }
+}
+
+fn make_tray() -> Result<TrayIcon, String> {
+    let icon = tray_icon::Icon::from_rgba(crate::icon::rgba(), crate::icon::SIZE, crate::icon::SIZE)
+        .map_err(|e| e.to_string())?;
+    TrayIconBuilder::new()
+        .with_icon(icon)
+        .with_icon_as_template(true)
+        .with_tooltip("mackie-control")
+        .build()
+        .map_err(|e| e.to_string())
+}

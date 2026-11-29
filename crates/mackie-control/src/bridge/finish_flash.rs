@@ -111,13 +111,13 @@ impl Bridge {
         let Some(dest) = self.profile.globals.encoders.get(&n).or_else(|| self.base().encoders.get(&n)).cloned() else {
             return;
         };
-        match self.nudges.iter_mut().find(|(d, _)| *d == dest) {
-            Some(n) => n.1 += delta,
-            None => self.nudges.push((dest, delta)),
+        match self.nudges.iter_mut().find(|(d, _, _)| *d == dest) {
+            Some(n) => n.2 += delta,
+            None => self.nudges.push((dest, channel, delta)),
         }
     }
 
-    pub(super) fn apply_nudge(&mut self, dest: &Destination, delta: i32) {
+    pub(super) fn apply_nudge(&mut self, dest: &Destination, channel: u8, delta: i32) {
         let Some(current) = self.read(dest) else {
             self.log(&format!("  !! {}: cannot be read, so it cannot be nudged", dest.label));
             return;
@@ -125,20 +125,26 @@ impl Bridge {
         let new = (current + f64::from(delta) * STEP).clamp(0.0, 1.0);
         if self.write(dest, new) {
             self.log(&format!("  .. {} {new:.2}", dest.label));
+            let place = format!("KNOB {}", channel + 1);
+            self.changes.push(Change { place, label: dest.label.clone(), reading: Reading::Level(new) });
         }
     }
 
     /// Apply the last position of each fader and the summed encoder detents.
     pub fn drain(&mut self) {
-        for (dest, delta) in std::mem::take(&mut self.nudges) {
+        for (dest, channel, delta) in std::mem::take(&mut self.nudges) {
             if delta != 0 {
-                self.apply_nudge(&dest, delta);
+                self.apply_nudge(&dest, channel, delta);
             }
         }
         for (channel, value) in std::mem::take(&mut self.pending) {
             if let Some(dest) = self.destination(u32::from(channel) + 1) {
-                if self.write(&dest, value) && self.profile.positions {
-                    self.send(protocol::fader_position(channel, value)); // aligns the LED
+                if self.write(&dest, value) {
+                    let place = format!("{} · FADER {}", self.base().name, channel + 1);
+                    self.changes.push(Change { place, label: dest.label.clone(), reading: Reading::Level(value) });
+                    if self.profile.positions {
+                        self.send(protocol::fader_position(channel, value)); // aligns the LED
+                    }
                 }
             }
         }
@@ -163,18 +169,22 @@ impl Bridge {
         let (low, high) = dest.range;
         let target = dest.target().to_string();
         let result = if let Some(mute) = &dest.mute {
-            self.driver(&dest.driver).and_then(|d| d.toggle(mute)).map(drop)
+            self.driver(&dest.driver).and_then(|d| d.toggle(mute))
         } else if let Some(before) = self.value_before.remove(&target) {
             // No mute: hand it back.
-            self.driver(&dest.driver).and_then(|d| d.write(&target, low + before * (high - low)))
+            self.driver(&dest.driver).and_then(|d| d.write(&target, low + before * (high - low))).map(|()| false)
         } else {
             // No mute: zero it.
             let before = self.read(&dest).unwrap_or(0.0);
             self.value_before.insert(target.clone(), before);
-            self.driver(&dest.driver).and_then(|d| d.write(&target, 0.0))
+            self.driver(&dest.driver).and_then(|d| d.write(&target, 0.0)).map(|()| true)
         };
-        if let Err(e) = result {
-            self.log(&format!("  !! mute {}: {e}", dest.label));
+        match result {
+            Ok(on) => {
+                let place = format!("{} · MUTE {fader}", self.base().name);
+                self.changes.push(Change { place, label: dest.label.clone(), reading: Reading::On(on) });
+            }
+            Err(e) => self.log(&format!("  !! mute {}: {e}", dest.label)),
         }
         self.push_state();
     }
@@ -218,6 +228,8 @@ impl Bridge {
             self.soloed = Some(fader);
             self.log(&format!("  -> solo on {}", chosen.label));
         }
+        let place = format!("{} · SOLO {fader}", self.base().name);
+        self.changes.push(Change { place, label: chosen.label.clone(), reading: Reading::On(self.soloed.is_some()) });
         self.push_state();
     }
 
