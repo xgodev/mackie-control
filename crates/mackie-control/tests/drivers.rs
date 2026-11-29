@@ -31,6 +31,17 @@ enum Writes {
     Stale,
 }
 
+/// What a send without waiting does.
+#[derive(Clone, Copy, PartialEq)]
+enum Sends {
+    /// Waits like a write: the fake has no separate send.
+    Wait,
+    /// The echo arrives on the socket, to be read later.
+    Echo,
+    /// Nothing comes back: an aux bus in Mixer Bypass.
+    Lost,
+}
+
 #[derive(Default)]
 struct Ucd {
     values: HashMap<String, f64>,
@@ -46,13 +57,18 @@ struct Ucd {
 struct FakeClient {
     ucd: Arc<Mutex<Ucd>>,
     writes: Writes,
+    sends: Sends,
 }
 
 impl FakeClient {
     fn new(writes: Writes) -> Self {
         let values = [("global/mainOutVolume", 0.5), ("global/mute", 0.0)];
         let ucd = Ucd { values: values.iter().map(|(k, v)| (k.to_string(), *v)).collect(), ..Ucd::default() };
-        FakeClient { ucd: Arc::new(Mutex::new(ucd)), writes }
+        FakeClient { ucd: Arc::new(Mutex::new(ucd)), writes, sends: Sends::Wait }
+    }
+
+    fn sending(writes: Writes, sends: Sends) -> Self {
+        FakeClient { sends, ..FakeClient::new(writes) }
     }
 
     fn value(&self, path: &str) -> f64 {
@@ -74,6 +90,17 @@ impl Client for FakeClient {
             }
             Writes::Dying => Err(Error::Io(io::Error::from_raw_os_error(9))),
             Writes::Stale => Err(Error::WriteNotConfirmed(format!("{path}: not confirmed"))),
+        }
+    }
+
+    fn send(&mut self, path: &str, value: f64) -> Result<(), Error> {
+        match self.sends {
+            Sends::Wait => self.set_raw(path, value),
+            Sends::Echo => {
+                self.ucd.lock().unwrap().arrived.push((path.into(), value));
+                Ok(())
+            }
+            Sends::Lost => Ok(()),
         }
     }
 
@@ -105,6 +132,41 @@ fn a_read_takes_in_what_moved_on_the_interface_since_the_last_one() {
     assert_eq!(d.read(MAIN).unwrap(), Some(0.5));
     c.ucd.lock().unwrap().arrived.push((MAIN.into(), 0.9));
     assert_eq!(d.read(MAIN).unwrap(), Some(0.9));
+}
+
+#[test]
+fn a_fader_write_does_not_wait_for_its_echo() {
+    // The daemon takes 35-55 ms to echo a write (measured 2026-11-28): waiting on each one put the HD 8
+    // faders behind the hand.
+    let c = FakeClient::sending(Writes::Stale, Sends::Echo);
+    let mut d = hd8_on(&c);
+    for v in [0.6, 0.7, 0.8] {
+        d.write(MAIN, v).unwrap();
+    }
+    assert_eq!(c.ucd.lock().unwrap().sent, 0, "no write waited");
+    assert_eq!(d.read(MAIN).unwrap(), Some(0.8));
+}
+
+#[test]
+fn a_read_answers_what_was_sent_until_the_echo_lands() {
+    let c = FakeClient::sending(Writes::Land, Sends::Lost);
+    let mut d = hd8_on(&c);
+    d.write(MAIN, 0.7).unwrap();
+    assert_eq!(d.read(MAIN).unwrap(), Some(0.7));
+}
+
+#[test]
+fn a_path_nothing_answers_goes_back_to_waiting_and_is_refused() {
+    let c = FakeClient::sending(Writes::Stale, Sends::Lost);
+    let now = Arc::new(Mutex::new(100.0));
+    let n = now.clone();
+    let mut d = Hd8::with(Box::new(c.clone()), None, Box::new(move || *n.lock().unwrap()));
+    d.write("global/mute", 0.6).unwrap();
+    *now.lock().unwrap() += hd8::CONFIRM_WITHIN / 2.0;
+    d.write("global/mute", 0.7).unwrap();
+    *now.lock().unwrap() += hd8::CONFIRM_WITHIN;
+    assert!(d.write("global/mute", 0.8).is_err());
+    assert!(d.write("global/mute", 0.9).unwrap_err().0.contains("a moment ago"));
 }
 
 fn no_clock() -> Box<dyn Fn() -> f64 + Send> {

@@ -17,6 +17,12 @@
 //! Each unconfirmed write also waits a full second for its echo, and the bridge applies writes one after
 //! another, so a fader on a refused bus froze every other fader while it moved (2026-11-02). A path whose
 //! write came back unconfirmed is therefore refused without being sent until STALE_RETRY has passed.
+//!
+//! Even a confirmed write waits 35 to 55 ms for its echo (measured 2026-11-28), so a fader on the HD 8
+//! ran visibly behind the hand while a JoVee fader kept up. A fader write is therefore sent without
+//! waiting, and its echo is looked for on the next write to that path: if the value has not moved off what
+//! it was before the first unanswered send within CONFIRM_WITHIN, the write goes the old, waiting way, and
+//! everything above applies.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -28,11 +34,17 @@ use crate::profile::Destination;
 
 /// Seconds between reconnects caused by unconfirmed writes.
 pub const STALE_RETRY: f64 = 10.0;
+/// Seconds a path's sends may go unanswered before a write waits for its echo.
+pub const CONFIRM_WITHIN: f64 = 1.0;
 
 /// The part of `quantum_hd8::Client` the driver uses, so the tests can hand it a fake.
 pub trait Client: Send {
     fn get(&mut self, path: &str) -> std::result::Result<f64, Error>;
     fn set_raw(&mut self, path: &str, value: f64) -> std::result::Result<(), Error>;
+    /// Send a value without waiting for its echo.
+    fn send(&mut self, path: &str, value: f64) -> std::result::Result<(), Error> {
+        self.set_raw(path, value)
+    }
     fn scenes(&mut self) -> Vec<String>;
     fn load_scene(&mut self, name: &str, keep_gains: bool) -> std::result::Result<(), Error>;
     fn close(&mut self) {}
@@ -49,6 +61,10 @@ impl Client for quantum_hd8::Client {
 
     fn set_raw(&mut self, path: &str, value: f64) -> std::result::Result<(), Error> {
         quantum_hd8::Client::set_raw(self, path, value).map(drop)
+    }
+
+    fn send(&mut self, path: &str, value: f64) -> std::result::Result<(), Error> {
+        quantum_hd8::Client::send_raw(self, path, value).map(drop)
     }
 
     fn scenes(&mut self) -> Vec<String> {
@@ -84,6 +100,18 @@ pub struct Hd8 {
     stale_at: Option<f64>,
     /// When each path last came back unconfirmed.
     refused: HashMap<String, f64>,
+    /// Paths sent without waiting and not yet seen to move.
+    unanswered: HashMap<String, Unanswered>,
+}
+
+/// Sends to one path that no echo has answered yet.
+struct Unanswered {
+    /// The value before the first of them.
+    before: f64,
+    /// When the first of them went.
+    since: f64,
+    /// The last value sent: what a read answers until the echo lands.
+    sent: f64,
 }
 
 impl Hd8 {
@@ -96,13 +124,14 @@ impl Hd8 {
             clock: Box::new(move || start.elapsed().as_secs_f64()),
             stale_at: None,
             refused: HashMap::new(),
+            unanswered: HashMap::new(),
         }
     }
 
     /// A client, a way to build a fresh one (None: it cannot be reconnected, and the driver then refuses
     /// instead of crashing), and a clock in seconds.
     pub fn with(cli: Box<dyn Client>, connect: Option<Connect>, clock: Box<dyn Fn() -> f64 + Send>) -> Self {
-        Hd8 { cli: Some(cli), connect, clock, stale_at: None, refused: HashMap::new() }
+        Hd8 { cli: Some(cli), connect, clock, stale_at: None, refused: HashMap::new(), unanswered: HashMap::new() }
     }
 
     fn client(&mut self) -> Result<&mut Box<dyn Client>> {
@@ -159,11 +188,15 @@ impl Driver for Hd8 {
     }
 
     fn read(&mut self, target: &str) -> Result<Option<f64>> {
-        self.retry(|c| {
+        let now = self.retry(|c| {
             c.catch_up()?;
             c.get(target)
-        })
-        .map(Some)
+        })?;
+        Ok(Some(match self.unanswered.get(target) {
+            Some(u) if moved(now, u.before) => now,
+            Some(u) => u.sent,
+            None => now,
+        }))
     }
 
     fn write(&mut self, target: &str, value: f64) -> Result<()> {
@@ -172,12 +205,31 @@ impl Driver for Hd8 {
         if self.refused.get(target).is_some_and(|at| now - at < STALE_RETRY) {
             return unsupported(format!("hd8: {target}: refused, not confirmed a moment ago"));
         }
+        let current = self.retry(|c| {
+            c.catch_up()?;
+            c.get(target).or(Ok(f64::NAN))
+        })?;
+        let wait = match self.unanswered.get(target) {
+            Some(u) if moved(current, u.before) => {
+                self.unanswered.remove(target);
+                false
+            }
+            Some(u) => now - u.since >= CONFIRM_WITHIN,
+            None => false,
+        };
+        if wait {
+            self.unanswered.remove(target);
+        }
         let mut unconfirmed = false;
         let result = self.retry(|c| {
-            let r = c.set_raw(target, v);
+            let r = if wait { c.set_raw(target, v) } else { c.send(target, v) };
             unconfirmed = matches!(r, Err(Error::WriteNotConfirmed(_)));
             r
         });
+        if !wait && result.is_ok() && moved(v, current) {
+            let u = self.unanswered.entry(target.into()).or_insert(Unanswered { before: current, since: now, sent: v });
+            u.sent = v;
+        }
         if unconfirmed {
             self.refused.insert(target.into(), now);
         } else if result.is_ok() {
@@ -204,6 +256,12 @@ impl Driver for Hd8 {
         };
         self.retry(|c| c.load_scene(name, true))
     }
+}
+
+/// Whether a value is no longer the one it was: an echo landed, or someone else moved it.
+fn moved(now: f64, before: f64) -> bool {
+    // NaN (a path the state does not hold) counts as moved.
+    (now - before).abs() >= 1e-4 || now.is_nan() || before.is_nan()
 }
 
 fn fader(target: &str, label: &str, group: &str, mute: Option<&str>) -> Destination {

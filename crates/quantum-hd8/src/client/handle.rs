@@ -50,12 +50,13 @@ impl Client {
         self.drain_until(|_| false, CATCH_UP).map(drop)
     }
 
-    /// Write a normalized value and wait for the daemon's echo of it. A value the state already holds is
-    /// not sent: the daemon would not echo it, and the write would look refused.
-    pub fn set_raw(&mut self, path: &str, normalized: f64) -> Result<f64> {
+    /// Send a normalized value without waiting for its echo, which lands in the state on a later read.
+    /// The daemon takes 35 to 55 ms to echo a write (measured 2026-11-28), so a fader that waits on each
+    /// one runs behind the hand. True when it was sent: a value the state already holds is not.
+    pub fn send_raw(&mut self, path: &str, normalized: f64) -> Result<bool> {
         if let Some(current) = self.state.get(path).and_then(Value::as_f64) {
             if (normalized - current).abs() < NOOP_TOLERANCE {
-                return Ok(current);
+                return Ok(false);
             }
         }
         self.send(&ucnet::encode(
@@ -63,6 +64,15 @@ impl Client {
             &ucnet::pv_payload(path, normalized as f32),
             self.device_cb,
         ))?;
+        Ok(true)
+    }
+
+    /// Write a normalized value and wait for the daemon's echo of it. A value the state already holds is
+    /// not sent: the daemon would not echo it, and the write would look refused.
+    pub fn set_raw(&mut self, path: &str, normalized: f64) -> Result<f64> {
+        if !self.send_raw(path, normalized)? {
+            return self.get(path);
+        }
         // A stale PV for the same path (re-sent by a recall in flight) updates the state but is not the echo.
         let echo = self.drain_until(
             |m| {
