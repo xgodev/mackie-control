@@ -111,6 +111,11 @@ export component Panel inherits Window {
     callback edit();
     callback dismiss();
 
+    // The scene list opens inside the panel, under the select, and the panel grows to hold it. A
+    // PopupWindow could not leave a short panel: on a bank with no faders it was cut and covered the tabs
+    // (2026-11-29).
+    in-out property <bool> picking;
+
     title: "mackie-control";
     no-frame: true;
     always-on-top: true;
@@ -123,6 +128,10 @@ export component Panel inherits Window {
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(ev) => {
+            if ev.text == Key.Escape && root.picking {
+                root.picking = false;
+                return accept;
+            }
             if ev.text == Key.Escape {
                 root.dismiss();
                 return accept;
@@ -149,7 +158,7 @@ export component Panel inherits Window {
                 Tabs {
                     items: root.banks;
                     current: root.bank;
-                    picked(i) => { root.pick-bank(i); }
+                    picked(i) => { root.picking = false; root.pick-bank(i); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 if root.can-edit: VerticalLayout {
@@ -194,7 +203,8 @@ export component Panel inherits Window {
                         accessible-role: combobox;
                         accessible-label: "Scene";
                         accessible-value: root.scene >= 0 ? root.scenes[root.scene] : "";
-                        accessible-action-default => { picker.show(); }
+                        accessible-expanded: root.picking;
+                        accessible-action-default => { root.picking = !root.picking; }
                         HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 14px;
@@ -214,44 +224,7 @@ export component Panel inherits Window {
                             }
                         }
                         TouchArea {
-                            clicked => { picker.show(); }
-                        }
-                        picker := PopupWindow {
-                            y: parent.height + 4px;
-                            width: parent.width;
-                            close-policy: close-on-click-outside;
-                            Rectangle {
-                                background: Neon.surf-hi;
-                                border-radius: 12px;
-                                border-width: 1px;
-                                border-color: Neon.line;
-                                VerticalLayout {
-                                    padding: 6px;
-                                    accessible-role: list;
-                                    for s[i] in root.scenes: Rectangle {
-                                        height: 36px;
-                                        border-radius: 8px;
-                                        background: i == root.scene ? Neon.accent-soft : row.has-hover ? Neon.surf : transparent;
-                                        accessible-role: list-item;
-                                        accessible-label: s;
-                                        accessible-item-selectable: true;
-                                        accessible-item-selected: i == root.scene;
-                                        accessible-item-index: i;
-                                        accessible-item-count: root.scenes.length;
-                                        accessible-action-default => { root.pick-scene(i); picker.close(); }
-                                        Text {
-                                            x: 12px;
-                                            text: s;
-                                            color: i == root.scene ? Neon.accent : Neon.ink;
-                                            vertical-alignment: center;
-                                            accessible-role: none;
-                                        }
-                                        row := TouchArea {
-                                            clicked => { root.pick-scene(i); picker.close(); }
-                                        }
-                                    }
-                                }
-                            }
+                            clicked => { root.picking = !root.picking; }
                         }
                     }
                 }
@@ -271,6 +244,45 @@ export component Panel inherits Window {
                         line: Icons.plus;
                         label: "Save scene";
                         clicked => { root.save-scene(); }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Neon.line-soft; }
+        }
+        // the scene list, open: at most ten rows high, the rest scrolls
+        if root.picking && root.scenes.length > 0: Rectangle {
+            height: min(root.scenes.length, 10) * 36px + 12px;
+            background: Neon.surf-hi;
+            Flickable {
+                content-height: root.scenes.length * 36px + 12px;
+                // the scene on now in view when the list opens
+                content-y: max(0, min(root.scene, root.scenes.length - 10)) * -36px;
+                VerticalLayout {
+                    padding: 6px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    accessible-role: list;
+                    for s[i] in root.scenes: Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: i == root.scene ? Neon.accent-soft : row.has-hover ? Neon.surf : transparent;
+                        accessible-role: list-item;
+                        accessible-label: s;
+                        accessible-item-selectable: true;
+                        accessible-item-selected: i == root.scene;
+                        accessible-item-index: i;
+                        accessible-item-count: root.scenes.length;
+                        accessible-action-default => { root.picking = false; root.pick-scene(i); }
+                        Text {
+                            x: 12px;
+                            text: s;
+                            color: i == root.scene ? Neon.accent : Neon.ink;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                        row := TouchArea {
+                            clicked => { root.picking = false; root.pick-scene(i); }
+                        }
                     }
                 }
             }

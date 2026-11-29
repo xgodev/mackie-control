@@ -51,6 +51,13 @@ with a number, and ask which number is the one he means (answer: the knob lamp
 is the fader-position lamp, reachable only by Pitch Bend). Do that first,
 before changing code, and never with the bridge running — it clears the lamps.
 
+## Every delivery ships a release with the .dmg
+After the push and the service restart, bump `version` in the root `Cargo.toml`
+(minor for a feature, patch for a fix), run `scripts/make-dmg.sh`, tag `vX.Y.Z`
+and `gh release create vX.Y.Z dist/Mackie-X.Y.Z.dmg` with a short note of what
+changed. Done = João has the release link.
+**Why:** (2026-11-29) "nao esquece de sempre entregar a release.. entregar o dmg".
+
 ## Reading a device needs no go-ahead
 A read-only measurement (dump a patch, list names, ask the current preset) runs
 without asking, with the bridge still up. Only writes to the gear, and stopping
