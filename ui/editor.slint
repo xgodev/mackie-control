@@ -1,0 +1,462 @@
+// Responsibility: the profile editor -- banks, what each fader drives, the knobs and transport of every bank.
+
+import { Neon } from "theme.slint";
+import { Icons, Icon } from "icons.slint";
+import { IconButton, Field, Choice, Segmented, Caption } from "controls.slint";
+
+export struct SlotTab {
+    label: string,
+    used: bool,
+}
+
+export struct KeyRow {
+    kind: string,
+    driver: int,
+    target: string,
+    command: string,
+}
+
+component SideItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    callback picked;
+    height: 42px;
+    background: root.current ? Neon.accent-soft : touch.has-hover ? Neon.surf-hi : transparent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.current;
+    accessible-action-default => { root.picked(); }
+    Rectangle { x: 0; width: 3px; background: root.current ? Neon.accent : transparent; }
+    Text {
+        x: 20px;
+        width: parent.width - 28px;
+        text: root.text;
+        font-size: 18px;
+        color: root.current ? Neon.accent : Neon.ink-2;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    touch := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+component SideTitle inherits Text {
+    x: 20px;
+    height: 44px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    color: Neon.ink-3;
+    vertical-alignment: bottom;
+    accessible-role: none;
+}
+
+// The eight slots of a bank or of the knobs, as on the surface.
+component SlotTabs inherits HorizontalLayout {
+    in property <[SlotTab]> tabs;
+    in property <int> current;
+    in property <string> what;
+    callback picked(int);
+    height: 76px;
+    accessible-role: tab-list;
+    for t[i] in root.tabs: Rectangle {
+        horizontal-stretch: 1;
+        min-width: 1px;
+        preferred-width: 1px;
+        background: i == root.current ? Neon.accent-soft : cell.has-hover ? Neon.surf-hi : transparent;
+        border-width: 1px;
+        border-color: Neon.line-soft;
+        accessible-role: tab;
+        accessible-label: root.what + " " + (i + 1) + (t.used ? " " + t.label : " empty");
+        accessible-item-selectable: true;
+        accessible-item-selected: i == root.current;
+        accessible-item-index: i;
+        accessible-item-count: root.tabs.length;
+        accessible-action-default => { root.picked(i); }
+        VerticalLayout {
+            padding-top: 14px;
+            padding-bottom: 12px;
+            spacing: 4px;
+            Text {
+                text: i + 1;
+                font-family: Neon.mono;
+                font-size: 13px;
+                color: i == root.current ? Neon.accent : Neon.ink-3;
+                horizontal-alignment: center;
+                accessible-role: none;
+            }
+            if t.used: Text {
+                text: t.label.to-uppercase();
+                font-size: 18px;
+                font-weight: 600;
+                color: i == root.current ? Neon.accent : Neon.ink;
+                horizontal-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if !t.used: HorizontalLayout {
+                alignment: center;
+                Icon { width: 16px; height: 16px; line: Icons.plus; tint: Neon.ink-4; }
+            }
+        }
+        Rectangle {
+            y: parent.height - 2px;
+            height: 2px;
+            background: i == root.current ? Neon.accent : transparent;
+        }
+        cell := TouchArea {
+            clicked => { root.picked(i); }
+        }
+    }
+}
+
+export component Editor inherits Window {
+    in property <[string]> banks;
+    in property <int> bank;
+    // "bank", "knobs" or "transport".
+    in property <string> section: "bank";
+    in-out property <string> bank-name;
+    in property <int> bank-driver: -1;
+    in property <[string]> drivers;
+    in property <[SlotTab]> tabs;
+    in property <int> slot;
+    in-out property <string> label;
+    in property <int> driver: -1;
+    in-out property <string> target;
+    in-out property <string> mute;
+    in property <bool> output: true;
+    in property <[KeyRow]> keys;
+    in property <bool> dirty;
+    in property <string> problem;
+    callback pick-bank(int);
+    callback add-bank();
+    callback remove-bank();
+    callback pick-section(string);
+    callback rename-bank(string);
+    callback pick-bank-driver(int);
+    callback pick-slot(int);
+    callback set-field(string, string);
+    callback pick-driver(int);
+    callback clear-slot();
+    callback pick-key-driver(int, int);
+    callback set-key(int, string, string);
+    callback revert();
+    callback save();
+    callback dismiss();
+
+    title: "mackie-control profile";
+    background: Neon.surf;
+    default-font-family: Neon.body;
+    default-font-size: 18px;
+    preferred-width: 1040px;
+    preferred-height: 640px;
+    min-width: 900px;
+    min-height: 560px;
+
+    VerticalLayout {
+        // header
+        Rectangle {
+            height: 60px;
+            background: Neon.hdr;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 12px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon { width: 20px; height: 20px; line: Icons.faders; tint: Neon.accent; }
+                }
+                Text {
+                    text: "PROFILE";
+                    font-family: Neon.title;
+                    font-size: 30px;
+                    letter-spacing: 1px;
+                    color: Neon.ink;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        line: Icons.close;
+                        label: "Close";
+                        clicked => { root.dismiss(); }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Neon.hdr-edge; }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // side
+            Rectangle {
+                width: 240px;
+                background: Neon.hdr;
+                VerticalLayout {
+                    alignment: start;
+                    padding-bottom: 12px;
+                    SideTitle { text: "BANKS"; }
+                    Rectangle { height: 8px; }
+                    for name[i] in root.banks: SideItem {
+                        text: name;
+                        current: root.section == "bank" && i == root.bank;
+                        picked => { root.pick-bank(i); }
+                    }
+                    Rectangle {
+                        height: 42px;
+                        accessible-role: button;
+                        accessible-label: "Add bank";
+                        accessible-action-default => { root.add-bank(); }
+                        Icon {
+                            x: 20px;
+                            width: 18px;
+                            height: 18px;
+                            line: Icons.plus;
+                            tint: add.has-hover ? Neon.accent : Neon.ink-3;
+                        }
+                        add := TouchArea {
+                            clicked => { root.add-bank(); }
+                        }
+                    }
+                    SideTitle { text: "EVERY BANK"; }
+                    Rectangle { height: 8px; }
+                    SideItem {
+                        text: "Knobs";
+                        current: root.section == "knobs";
+                        picked => { root.pick-section("knobs"); }
+                    }
+                    SideItem {
+                        text: "Transport";
+                        current: root.section == "transport";
+                        picked => { root.pick-section("transport"); }
+                    }
+                }
+                Rectangle { x: parent.width - 1px; width: 1px; background: Neon.line-soft; }
+            }
+            // content
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 28px;
+                padding-top: 24px;
+                spacing: 20px;
+                alignment: start;
+                if root.section == "bank": HorizontalLayout {
+                    spacing: 14px;
+                    height: 44px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        max-width: 360px;
+                        name := TextInput {
+                            width: 100%;
+                            height: 100%;
+                            text <=> root.bank-name;
+                            font-family: Neon.title;
+                            font-size: 34px;
+                            color: Neon.ink;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: Neon.accent-glow;
+                            accessible-label: "Bank name";
+                            edited => { root.rename-bank(self.text); }
+                        }
+                        Rectangle {
+                            y: parent.height - 1px;
+                            height: 1px;
+                            background: name.has-focus ? Neon.accent : Neon.line-soft;
+                        }
+                    }
+                    Choice {
+                        width: 240px;
+                        label: "Bank device";
+                        empty: "No device";
+                        items: root.drivers;
+                        current: root.bank-driver;
+                        picked(i) => { root.pick-bank-driver(i); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            line: Icons.trash;
+                            label: "Remove bank";
+                            clicked => { root.remove-bank(); }
+                        }
+                    }
+                }
+                if root.section == "knobs": Text {
+                    text: "KNOBS";
+                    font-family: Neon.title;
+                    font-size: 34px;
+                    color: Neon.ink;
+                    height: 44px;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                if root.section != "transport": SlotTabs {
+                    tabs: root.tabs;
+                    current: root.slot;
+                    what: root.section == "knobs" ? "Knob" : "Fader";
+                    picked(i) => { root.pick-slot(i); }
+                }
+                if root.section != "transport": GridLayout {
+                    spacing-horizontal: 28px;
+                    spacing-vertical: 10px;
+                    Row {
+                        Caption { text: "NAME"; }
+                        Caption { text: "DEVICE"; }
+                    }
+                    Row {
+                        Field {
+                            label: "Name";
+                            text <=> root.label;
+                            edited(t) => { root.set-field("label", t); }
+                        }
+                        Choice {
+                            label: "Device";
+                            empty: "Nothing";
+                            items: root.drivers;
+                            current: root.driver;
+                            picked(i) => { root.pick-driver(i); }
+                        }
+                    }
+                    Row {
+                        Caption { text: "CONTROLS"; }
+                        if root.section == "bank": Caption { text: "MUTE"; }
+                    }
+                    Row {
+                        Field {
+                            label: "Controls";
+                            mono: true;
+                            text <=> root.target;
+                            edited(t) => { root.set-field("target", t); }
+                        }
+                        if root.section == "bank": Field {
+                            label: "Mute";
+                            mono: true;
+                            text <=> root.mute;
+                            edited(t) => { root.set-field("mute", t); }
+                        }
+                    }
+                    if root.section == "bank": Row {
+                        Caption { text: "GROUP"; }
+                    }
+                    Row {
+                        if root.section == "bank": HorizontalLayout {
+                            alignment: start;
+                            Segmented {
+                                width: 140px;
+                                label: "Group";
+                                items: ["in", "out"];
+                                current: root.output ? 1 : 0;
+                                picked(i) => { root.set-field("group", i == 0 ? "in" : "out"); }
+                            }
+                        }
+                        HorizontalLayout {
+                            col: 1;
+                            alignment: end;
+                            IconButton {
+                                kind: "ring";
+                                line: Icons.trash;
+                                label: root.section == "knobs" ? "Clear knob" : "Clear fader";
+                                clicked => { root.clear-slot(); }
+                            }
+                        }
+                    }
+                }
+                if root.section == "transport": Text {
+                    text: "TRANSPORT";
+                    font-family: Neon.title;
+                    font-size: 34px;
+                    color: Neon.ink;
+                    height: 44px;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                if root.section == "transport": GridLayout {
+                    spacing-horizontal: 16px;
+                    spacing-vertical: 10px;
+                    Row {
+                        Caption { text: ""; }
+                        Caption { text: "DEVICE"; }
+                        Caption { text: "CONTROLS"; }
+                        Caption { text: "COMMAND"; }
+                    }
+                    for k[i] in root.keys: Row {
+                        Text {
+                            text: k.kind.to-uppercase();
+                            font-size: 16px;
+                            font-weight: 600;
+                            letter-spacing: 1.6px;
+                            color: Neon.ink-2;
+                            vertical-alignment: center;
+                            min-width: 100px;
+                            accessible-role: none;
+                        }
+                        Choice {
+                            label: k.kind + " device";
+                            empty: "Nothing";
+                            items: root.drivers;
+                            current: k.driver;
+                            picked(d) => { root.pick-key-driver(i, d); }
+                        }
+                        Field {
+                            label: k.kind + " controls";
+                            mono: true;
+                            text: k.target;
+                            edited(t) => { root.set-key(i, "target", t); }
+                        }
+                        Field {
+                            label: k.kind + " command";
+                            mono: true;
+                            text: k.command;
+                            edited(t) => { root.set-key(i, "command", t); }
+                        }
+                    }
+                }
+            }
+        }
+        // footer
+        Rectangle {
+            height: 68px;
+            background: Neon.hdr;
+            Rectangle { height: 1px; y: 0; background: Neon.hdr-edge; }
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 16px;
+                spacing: 12px;
+                Text {
+                    text: root.problem;
+                    font-size: 16px;
+                    color: Neon.bad;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: "ring";
+                        size: 40px;
+                        line: Icons.undo;
+                        label: "Undo changes";
+                        clicked => { root.revert(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: root.dirty ? "pri" : "out";
+                        size: 40px;
+                        line: Icons.save;
+                        label: "Save profile";
+                        clicked => { root.save(); }
+                    }
+                }
+            }
+        }
+    }
+}

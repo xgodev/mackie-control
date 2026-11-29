@@ -6,6 +6,7 @@ members = [
     "crates/mackie-view",
     "crates/mackie-ui-panel",
     "crates/mackie-ui-hud",
+    "crates/mackie-ui-editor",
     "crates/mackie-gui",
 ]
 

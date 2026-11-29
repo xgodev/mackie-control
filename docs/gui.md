@@ -19,6 +19,18 @@ icon, the panel it opens and the HUD. The LaunchAgent (`mackie service install`)
 - The main thread looks every 30 ms at clicks, changes and snapshots, and sends the panel's commands with a
   drag reduced to its last value.
 
+## Profile editor
+
+The gear button in the panel opens `ui/editor.slint`: banks (add, rename, remove, which device), the eight
+faders of each (name, device, parameter, mute parameter, in/out group), and, for every bank, the eight
+knobs and the transport keys. It edits the profile **as written**, not as expanded, so a device bank like
+`{driver: openrig}` stays one line; what the editor does not show (ranges, takeover, a bank's scenes and
+buttons, `positions`) is carried over untouched (`crates/mackie-control/src/editor.rs`).
+
+Save checks that the new profile loads, keeps the hand-written file once as `PROFILE.bak` (the editor
+writes no comments back), writes the YAML, and re-executes the same command in place, so the bridge and
+the windows start over on the new profile under the same pid launchd watches.
+
 ## Look
 
 The Neon theme is copied into `ui/theme.slint` from the JoVee theme kit; nothing here depends on JoVee.

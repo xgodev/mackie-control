@@ -42,6 +42,8 @@ pub struct Link {
     pub reader: Reader,
     pub changes: Receiver<Change>,
     pub commands: Sender<Command>,
+    /// The profile editor behind the gear button; None hides the button.
+    pub edit: Option<crate::editing::EditLink>,
 }
 
 /// Run the menu bar icon, the panel and the HUD until the process ends. Call it from the main thread.
@@ -57,6 +59,27 @@ pub fn run(link: Link) -> Result<(), String> {
 
     let pending: Rc<RefCell<Vec<Command>>> = Rc::default();
     wire_panel(&panel, &pending);
+    // Kept alive for the life of the loop.
+    let _editor = match link.edit {
+        Some(edit) => {
+            let (editor, open_editor) = crate::editing::editor(edit)?;
+            panel.set_can_edit(true);
+            let weak = panel.as_weak();
+            let shown = editor.as_weak();
+            let open = open.clone();
+            panel.on_edit(move || {
+                if let Some(p) = weak.upgrade() {
+                    let _ = p.hide();
+                    open.store(false, Ordering::Relaxed);
+                }
+                if let Some(e) = shown.upgrade() {
+                    open_editor(&e);
+                }
+            });
+            Some(editor)
+        }
+        None => None,
+    };
     let closed_at: Rc<RefCell<Option<Instant>>> = Rc::default();
     {
         let open = open.clone();

@@ -1,7 +1,7 @@
 // Responsibility: the controls the windows share -- round icon buttons, tabs, the fader and the knob.
 
 import { Neon } from "theme.slint";
-import { Icon } from "icons.slint";
+import { Icons, Icon } from "icons.slint";
 
 // Round icon button. kind: "ghost" (no frame), "ring", "out" (outlined), "pri" (accent fill).
 export component IconButton inherits Rectangle {
@@ -228,4 +228,163 @@ export component Knob inherits Rectangle {
             root.moved(root.drag-value);
         }
     }
+}
+
+// A one-line text field: a dark well with a 1px edge that turns accent while typing.
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> label;
+    in property <bool> mono;
+    in property <length> font-size: 18px;
+    callback edited(string);
+    height: 40px;
+    border-radius: 20px;
+    background: Neon.well;
+    border-width: 1px;
+    border-color: input.has-focus ? Neon.accent : Neon.line;
+    input := TextInput {
+        x: 16px;
+        width: parent.width - 32px;
+        height: parent.height;
+        vertical-alignment: center;
+        font-family: root.mono ? Neon.mono : Neon.body;
+        font-size: root.mono ? root.font-size - 2px : root.font-size;
+        color: Neon.ink;
+        selection-background-color: Neon.accent-glow;
+        single-line: true;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+    }
+}
+
+// A pick-one list: the pill shows the current item, a click opens the rest under it.
+export component Choice inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current: -1;
+    in property <string> label;
+    in property <string> empty: "—";
+    callback picked(int);
+    height: 40px;
+    border-radius: 20px;
+    background: #ffffff08;
+    border-width: 1px;
+    border-color: Neon.line;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.current >= 0 ? root.items[root.current] : root.empty;
+    accessible-action-default => { menu.show(); }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        spacing: 10px;
+        Text {
+            text: root.current >= 0 ? root.items[root.current] : root.empty;
+            font-size: 18px;
+            font-weight: 500;
+            color: root.current >= 0 ? Neon.ink : Neon.ink-3;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { width: 14px; height: 14px; line: Icons.chev; tint: Neon.ink-3; }
+        }
+    }
+    TouchArea {
+        clicked => { menu.show(); }
+    }
+    menu := PopupWindow {
+        y: parent.height + 4px;
+        width: parent.width;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Neon.surf-hi;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Neon.line;
+            VerticalLayout {
+                padding: 6px;
+                accessible-role: list;
+                for item[i] in root.items: Rectangle {
+                    height: 36px;
+                    border-radius: 8px;
+                    background: i == root.current ? Neon.accent-soft : row.has-hover ? Neon.surf : transparent;
+                    accessible-role: list-item;
+                    accessible-label: item;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: i == root.current;
+                    accessible-item-index: i;
+                    accessible-item-count: root.items.length;
+                    accessible-action-default => { root.picked(i); menu.close(); }
+                    Text {
+                        x: 12px;
+                        text: item;
+                        font-size: 17px;
+                        color: i == root.current ? Neon.accent : Neon.ink;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    row := TouchArea {
+                        clicked => { root.picked(i); menu.close(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Two or more choices side by side in one pill; the picked one is outlined in accent.
+export component Segmented inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    in property <string> label;
+    callback picked(int);
+    height: 36px;
+    border-radius: 18px;
+    background: Neon.well;
+    border-width: 1px;
+    border-color: Neon.line;
+    accessible-role: tab-list;
+    accessible-label: root.label;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        alignment: start;
+        for item[i] in root.items: Rectangle {
+            width: 64px;
+            border-radius: 15px;
+            background: i == root.current ? Neon.accent-soft : transparent;
+            border-width: i == root.current ? 1px : 0px;
+            border-color: Neon.accent;
+            accessible-role: tab;
+            accessible-label: item;
+            accessible-item-selectable: true;
+            accessible-item-selected: i == root.current;
+            accessible-item-index: i;
+            accessible-item-count: root.items.length;
+            accessible-action-default => { root.picked(i); }
+            Text {
+                text: item.to-uppercase();
+                font-size: 15px;
+                font-weight: 600;
+                letter-spacing: 1.4px;
+                color: i == root.current ? Neon.accent : Neon.ink-2;
+                accessible-role: none;
+            }
+            TouchArea {
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+// The small upper-case caption over a field.
+export component Caption inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1.8px;
+    color: Neon.ink-3;
+    accessible-role: none;
 }

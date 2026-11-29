@@ -3,6 +3,8 @@
 //! Pure data, with no driver, MIDI or UI behind it, so the GUI crates can depend on it without pulling in
 //! the bridge, and the bridge without pulling in the GUI.
 
+pub mod draft;
+
 /// One fader or knob as the panel draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Strip {

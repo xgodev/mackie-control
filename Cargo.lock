@@ -3313,11 +3313,20 @@ dependencies = [
 name = "mackie-gui"
 version = "0.3.0"
 dependencies = [
+ "mackie-ui-editor",
  "mackie-ui-hud",
  "mackie-ui-panel",
  "mackie-view",
  "slint",
  "tray-icon",
+]
+
+[[package]]
+name = "mackie-ui-editor"
+version = "0.3.0"
+dependencies = [
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

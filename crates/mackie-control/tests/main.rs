@@ -10,6 +10,7 @@ mod bridge;
 mod defaults;
 mod describe;
 mod drivers;
+mod editor;
 mod protocol;
 mod run;
 mod script_host;

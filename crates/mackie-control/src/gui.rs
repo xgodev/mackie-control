@@ -4,6 +4,7 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
 use crate::defaults::expand;
+use crate::editor;
 use crate::profile::load_profile;
 use crate::run::{run as run_bridge, Deps, Panel};
 use crate::view::{snapshot, Drivers, Facts};
@@ -39,5 +40,23 @@ pub fn run(profile_path: &str, port: Option<&str>) -> Result<(), String> {
             snapshot(&profile, &now, &mut drivers, &mut factory)
         })
     });
-    mackie_gui::run(mackie_gui::Link { reader, changes: changed, commands })
+    let written = load_profile(profile_path)?;
+    let path = profile_path.to_string();
+    let edit = mackie_gui::EditLink {
+        draft: editor::draft(&written),
+        save: Box::new(move |draft| {
+            editor::save(&path, draft)?;
+            restart()
+        }),
+    };
+    mackie_gui::run(mackie_gui::Link { reader, changes: changed, commands, edit: Some(edit) })
+}
+
+/// The same command again, in place of this process: the bridge and the windows start over on the saved
+/// profile, under the same pid launchd watches.
+fn restart() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
+    Err(format!("restart: {err}"))
 }

@@ -12,6 +12,7 @@ license.workspace = true
 mackie-view.workspace = true
 mackie-ui-panel = { path = "../mackie-ui-panel" }
 mackie-ui-hud = { path = "../mackie-ui-hud" }
+mackie-ui-editor = { path = "../mackie-ui-editor" }
 slint.workspace = true
 tray-icon = "0.21"
 

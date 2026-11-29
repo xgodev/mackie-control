@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod defaults;
 pub mod describe;
 pub mod drivers;
+pub mod editor;
 pub mod gui;
 pub mod profile;
 pub mod protocol;
