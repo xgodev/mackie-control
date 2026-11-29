@@ -13,6 +13,7 @@ use crate::profile::{self, Destination};
 
 pub mod hd8;
 pub mod mac;
+pub mod media;
 pub mod openrig;
 pub mod pedal;
 
@@ -100,13 +101,14 @@ pub trait Driver: Send {
 }
 
 /// Every driver a profile can name.
-pub const KNOWN: [&str; 6] = ["hd8", "mac", "app", "mk300", "ampero2", "openrig"];
+pub const KNOWN: [&str; 7] = ["hd8", "mac", "app", "media", "mk300", "ampero2", "openrig"];
 
 pub fn build(name: &str) -> std::result::Result<Box<dyn Driver>, String> {
     Ok(match name {
         "hd8" => Box::new(hd8::Hd8::new()),
         "mac" => Box::new(mac::MacVolume::new()),
         "app" => Box::new(mac::AppVolume::new()),
+        "media" => Box::new(media::Media::new()),
         "mk300" => Box::new(pedal::Mk300::new()),
         "ampero2" => Box::new(pedal::Ampero2::new()),
         "openrig" => Box::new(openrig::OpenRig::new()),
@@ -119,6 +121,8 @@ pub fn buttons(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
         "hd8" | "mk300" | "ampero2" => &[("rec", "scene")], // R n loads the n-th stored scene
         "app" => &[("play", "playpause"), ("stop", "pause"), ("forward", "next track"), ("rewind", "previous track")],
+        // No stop: macOS has no stop key (2026-11-28, docs/media-keys.md).
+        "media" => &[("play", "playpause"), ("forward", "next"), ("rewind", "previous")],
         _ => &[],
     }
 }

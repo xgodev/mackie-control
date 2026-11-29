@@ -14,6 +14,7 @@ surface (Mackie)  ->  Bridge  ->  driver  ->  gear
 | `hd8` | PreSonus Quantum HD 8, through the `quantum-hd8` library (UCNet). The HD 8 **does not receive MIDI**: a sweep of CC, pitch bend and notes on both of its ports changed none of its 1419 parameters (2026-09-20). |
 | `mac` | macOS output volume. Unsupported when the default output is an audio interface — AppleScript answers `missing value`, because the volume lives in the interface. |
 | `app` | One application's own volume (`Spotify`, …). |
+| `media` | The media keys: play/pause, next, previous to whatever player macOS has in control (`docs/media-keys.md`). No volume, no player state. |
 | `mk300` | M-VAVE MK-300 over USB, through `mvave`. Volume read back from the edit buffer, so takeover works; its 160 presets are its scenes. |
 | `ampero2` | Hotone Ampero II Stage over USB, through `ampero2`. The patch volume is **write-only** — the protocol has no query — so its fader applies at once and the value is forgotten when a patch loads; its 300 patches are its scenes. Measured 2026-09-22: 300 names in 0.9 s (read once), and the fader moves the volume on the pedal. |
 | | MK-300, measured the same day: volume reads 0.60, writes in 6 ms and reads back; 160 names in 1 s (read once). |

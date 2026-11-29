@@ -19,6 +19,7 @@ pub fn title(driver: &str) -> &str {
         "hd8" => "Quantum HD 8",
         "mac" => "Mac volume",
         "app" => "App on the Mac",
+        "media" => "Media keys",
         "mk300" => "M-VAVE MK-300",
         "ampero2" => "Hotone Ampero II",
         "openrig" => "JoVee",

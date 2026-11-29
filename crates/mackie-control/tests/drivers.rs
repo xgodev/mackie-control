@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use mackie_control::defaults::expand;
 use mackie_control::drivers::hd8::{self, Client, Hd8};
 use mackie_control::drivers::mac::{AppVolume, MacVolume};
+use mackie_control::drivers::media::{Media, MediaKey};
 use mackie_control::drivers::openrig::{from_db, to_db, Mcp, McpError, OpenRig};
 use mackie_control::drivers::pedal::{Ampero2, AmperoClient, Mk300, Mk300Client};
 use mackie_control::drivers::{self, Driver, LiveFader};
@@ -360,6 +361,59 @@ fn app_asks_the_player_in_a_single_call() {
     d.playing("Spotify").unwrap();
     let calls = calls.lock().unwrap();
     assert!(calls.len() == 1 && calls[0].contains("is running"));
+}
+
+// -- Media keys ------------------------------------------------------------------------------------------
+
+fn media(pressed: &Arc<Mutex<Vec<MediaKey>>>) -> Media {
+    let p = pressed.clone();
+    Media::with(Box::new(move |k| {
+        p.lock().unwrap().push(k);
+        Ok(())
+    }))
+}
+
+#[test]
+fn media_presses_the_key_for_each_transport_command() {
+    let pressed = Arc::new(Mutex::new(Vec::new()));
+    let mut d = media(&pressed);
+    for name in ["playpause", "next", "previous", "next track", "previous track"] {
+        d.command("", name).unwrap();
+    }
+    assert_eq!(
+        *pressed.lock().unwrap(),
+        [MediaKey::PlayPause, MediaKey::Next, MediaKey::Previous, MediaKey::Next, MediaKey::Previous]
+    );
+}
+
+#[test]
+fn media_has_no_stop_key() {
+    let pressed = Arc::new(Mutex::new(Vec::new()));
+    let err = media(&pressed).command("", "stop").unwrap_err();
+    assert!(err.0.contains("no media key for 'stop'"));
+    assert!(pressed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn media_says_why_the_system_refused_the_key() {
+    let mut d = Media::with(Box::new(|_| Err("not allowed".into())));
+    assert_eq!(d.command("", "playpause").unwrap_err().0, "media: not allowed");
+}
+
+#[test]
+fn media_toggle_is_play_pause_and_reports_no_player_state() {
+    let pressed = Arc::new(Mutex::new(Vec::new()));
+    let mut d = media(&pressed);
+    d.toggle("").unwrap();
+    assert_eq!(*pressed.lock().unwrap(), [MediaKey::PlayPause]);
+    assert_eq!(d.playing("").unwrap(), None);
+}
+
+#[test]
+fn media_keys_are_known_with_their_transport_buttons() {
+    assert!(drivers::KNOWN.contains(&"media"));
+    assert_eq!(drivers::buttons("media"), [("play", "playpause"), ("forward", "next"), ("rewind", "previous")]);
+    assert_eq!(mackie_control::editor::title("media"), "Media keys");
 }
 
 // -- MK-300 ----------------------------------------------------------------------------------------------
