@@ -131,3 +131,46 @@ pub fn status(run: Launchctl, home: &Path) -> String {
         .find(|l| l.starts_with("pid ="))
         .map_or_else(|| "installed, not running".into(), |l| format!("running ({l})"))
 }
+
+/// Where opening Mackie.app for the first time puts a profile to start from.
+pub fn starter_profile_path(home: &Path) -> PathBuf {
+    home.join("Library").join("Application Support").join("mackie-control").join("profile.yaml")
+}
+
+const STARTER_PROFILE: &str = include_str!("../../../examples/minimal.yaml");
+
+/// The profile an installed agent already runs, if any.
+fn installed_profile(home: &Path) -> Option<PathBuf> {
+    let data = plist::Value::from_file(agent_path(home)).ok()?.into_dictionary()?;
+    let args = data.get("ProgramArguments")?.as_array()?;
+    let path = PathBuf::from(args.get(2)?.as_string()?);
+    path.is_file().then_some(path)
+}
+
+/// What double-clicking Mackie.app does: point the agent at the binary inside the app and start it.
+/// An agent that already runs a profile keeps it; otherwise a starter profile is written once and
+/// never overwritten, so the user's edits survive every update.
+pub fn open_app(run: Launchctl, home: &Path, binary: &Path) -> Result<PathBuf, String> {
+    let profile = match installed_profile(home) {
+        Some(p) => p,
+        None => {
+            let starter = starter_profile_path(home);
+            if !starter.is_file() {
+                let io = |e: std::io::Error| e.to_string();
+                std::fs::create_dir_all(starter.parent().expect("has a parent")).map_err(io)?;
+                std::fs::write(&starter, STARTER_PROFILE).map_err(io)?;
+            }
+            starter
+        }
+    };
+    install(&profile.display().to_string(), run, home, binary)?;
+    profile.canonicalize().map_err(|e| e.to_string())
+}
+
+/// Whether this binary is the one inside a `.app` bundle (opened from Finder, not typed in a shell).
+pub fn inside_app_bundle(binary: &Path) -> bool {
+    binary.parent().is_some_and(|macos| {
+        macos.ends_with("Contents/MacOS")
+            && macos.parent().and_then(Path::parent).is_some_and(|app| app.extension().is_some_and(|e| e == "app"))
+    })
+}

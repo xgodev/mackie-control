@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mackie — a Mackie Control surface for gear that never heard of Mackie</title>
+<meta name="description" content="Faders, knobs and buttons of a Mackie Control surface driving an audio interface, the Mac's volume and your player, from a YAML profile. macOS, open source.">
+<link rel="icon" href="screenshots/icon.png">
+<style>
+@font-face { font-family: Barlow; src: url(gui/kit/fonts/Barlow-Regular.ttf); font-weight: 400; }
+@font-face { font-family: Barlow; src: url(gui/kit/fonts/Barlow-Medium.ttf); font-weight: 500; }
+@font-face { font-family: Barlow; src: url(gui/kit/fonts/Barlow-SemiBold.ttf); font-weight: 600; }
+@font-face { font-family: Bebas; src: url(gui/kit/fonts/BebasNeue-Regular.ttf); }
+@font-face { font-family: Mono; src: url(gui/kit/fonts/JetBrainsMono-Medium.ttf); }
+/* The Neon palette, ui/theme.slint */
+:root {
+  --page: #040406; --surf: #08080c; --surf-hi: #111117; --line: #272731; --line-soft: #18181f;
+  --ink: #f4f4f7; --ink-2: #a3a3b2; --ink-3: #6c6c7a; --accent: #ff7a2f; --on-accent: #170800;
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--page); color: var(--ink); font: 400 18px/1.6 Barlow, system-ui, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+header { border-bottom: 1px solid var(--line-soft); }
+header .wrap { display: flex; align-items: center; gap: 12px; height: 64px; }
+header img { width: 32px; height: 32px; }
+header b { font: 28px/1 Bebas, sans-serif; letter-spacing: .04em; }
+header nav { margin-left: auto; display: flex; gap: 24px; font-weight: 500; }
+header nav a { color: var(--ink-2); }
+.hero { display: grid; grid-template-columns: 1fr auto; gap: 56px; align-items: center; padding: 88px 0 72px; }
+h1 { font: 76px/0.95 Bebas, sans-serif; letter-spacing: .01em; }
+h1 em { color: var(--accent); font-style: normal; }
+.lead { color: var(--ink-2); font-size: 20px; max-width: 34ch; margin: 24px 0 32px; }
+.cta { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.btn { display: inline-block; padding: 14px 28px; border-radius: 999px; font-weight: 600; }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.ghost { border: 1px solid var(--line); color: var(--ink); }
+.btn:hover { text-decoration: none; filter: brightness(1.1); }
+.small { color: var(--ink-3); font-size: 15px; }
+.shot { border-radius: 14px; box-shadow: 0 30px 80px #0009, 0 0 0 1px var(--line); max-width: 100%; height: auto; }
+.hero .shot { width: 480px; }
+section { padding: 80px 0; border-top: 1px solid var(--line-soft); }
+h2 { font: 44px/1 Bebas, sans-serif; letter-spacing: .02em; margin-bottom: 16px; }
+h2 + p { color: var(--ink-2); max-width: 60ch; margin-bottom: 40px; }
+.flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; }
+.flow div { padding: 0 24px 0 0; }
+.flow span { display: block; font: 15px Mono, monospace; color: var(--accent); margin-bottom: 8px; }
+.flow strong { font-weight: 600; font-size: 20px; }
+.flow p { color: var(--ink-2); font-size: 16px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; }
+.pair + .pair, .pair + .wide { margin-top: 72px; }
+.wide h3 { font: 32px/1 Bebas, sans-serif; letter-spacing: .02em; margin-bottom: 12px; }
+.wide p { color: var(--ink-2); margin-bottom: 32px; max-width: 60ch; }
+.wide .shot { width: 100%; }
+.pair h3 { font: 32px/1 Bebas, sans-serif; letter-spacing: .02em; margin-bottom: 12px; }
+.pair p { color: var(--ink-2); }
+pre { background: var(--surf); border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px; overflow-x: auto;
+      font: 14px/1.7 Mono, monospace; color: var(--ink-2); }
+pre .k { color: var(--ink); } pre .c { color: var(--ink-3); } pre .v { color: var(--accent); }
+ol.steps { list-style: none; padding: 0; counter-reset: s; display: grid; gap: 28px; max-width: 720px; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 48px 1fr; }
+ol.steps li::before { content: counter(s); font: 36px/1 Bebas, sans-serif; color: var(--accent); }
+ol.steps p { color: var(--ink-2); }
+code { font: 15px Mono, monospace; color: var(--ink); }
+footer { border-top: 1px solid var(--line-soft); padding: 32px 0 48px; color: var(--ink-3); font-size: 15px; }
+footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; }
+@media (max-width: 860px) {
+  .hero, .pair { grid-template-columns: 1fr; }
+  .hero { padding-top: 56px; }
+  .hero .shot { width: 100%; }
+  h1 { font-size: 56px; }
+  .flow { grid-template-columns: 1fr 1fr; row-gap: 32px; }
+  header nav { display: none; }
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <img src="screenshots/icon.png" alt="">
+  <b>Mackie</b>
+  <nav><a href="#how">How it works</a><a href="#install">Install</a><a href="https://github.com/xgodev/mackie-control">GitHub</a></nav>
+</div></header>
+
+<main class="wrap">
+  <div class="hero">
+    <div>
+      <h1>Real faders for<br><em>gear without MIDI</em></h1>
+      <p class="lead">A Mackie Control surface driving your audio interface, the Mac's volume and your player, with the whole bank one click away in the menu bar.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/xgodev/mackie-control/releases/latest">Download for macOS</a>
+        <a class="btn ghost" href="https://github.com/xgodev/mackie-control">Source</a>
+      </div>
+      <p class="small" style="margin-top:16px">Free and open source · MIT · macOS 12+</p>
+    </div>
+    <img class="shot" src="screenshots/panel.png" width="544" height="540" alt="The menu bar panel: banks as tabs, the scene, six faders with mute and solo, and the player">
+  </div>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p>A PreSonus Quantum HD 8 does not receive MIDI, so a MIDI fader can never reach it. The computer has to translate — that is all this does.</p>
+    <div class="flow">
+      <div><span>01</span><strong>Surface</strong><p>Any Mackie Control controller. The M-VAVE SMC-Mixer is measured and mapped.</p></div>
+      <div><span>02</span><strong>Profile</strong><p>A YAML file: banks, what each fader and knob drives, its range and its mute.</p></div>
+      <div><span>03</span><strong>Driver</strong><p>One per device: Quantum HD 8, Mac volume, any app, M-VAVE MK-300, Ampero II.</p></div>
+      <div><span>04</span><strong>Gear</strong><p>Faders wait for takeover, so nothing jumps. A refused parameter never stops the rest.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="pair">
+      <img class="shot" src="screenshots/hud.png" width="380" height="136" alt="The HUD: bank HD 8, fader 2, FRFR at -6.0 dB" loading="lazy">
+      <div>
+        <h3>See what your hand just did</h3>
+        <p>Touch a fader or a knob and a HUD at the top right says which bank, which channel and the value, then fades out.</p>
+      </div>
+    </div>
+    <div class="wide">
+      <h3>Edit the rig on screen</h3>
+      <p>The gear in the panel opens the profile editor: banks, what each fader drives, the knobs and transport of every bank. Save writes the YAML.</p>
+      <img class="shot" src="screenshots/editor.png" width="1040" height="640" alt="The profile editor: banks on the left, fader 2 named FRFR on the hd8 driver" loading="lazy">
+    </div>
+  </section>
+
+  <section>
+    <h2>The profile</h2>
+    <p>A different rig is a different file. Nothing about anyone's rig is in the code.</p>
+<pre><span class="k">surface</span>: <span class="v">smc-mixer</span>
+<span class="k">banks</span>:
+  - <span class="k">name</span>: <span class="v">HD 8</span>
+    <span class="k">faders</span>:
+      1: {<span class="k">driver</span>: <span class="v">hd8</span>, <span class="k">target</span>: <span class="v">global/mainOutVolume</span>, <span class="k">label</span>: <span class="v">MAIN</span>, <span class="k">group</span>: <span class="v">out</span>}
+      5: {<span class="k">driver</span>: <span class="v">hd8</span>, <span class="k">target</span>: <span class="v">line/ch1/volume</span>, <span class="k">label</span>: <span class="v">GUITAR 1</span>, <span class="k">group</span>: <span class="v">in</span>}
+  - <span class="k">name</span>: <span class="v">Mac</span>
+    <span class="k">faders</span>:
+      1: {<span class="k">driver</span>: <span class="v">mac</span>, <span class="k">label</span>: <span class="v">System volume</span>}
+      2: {<span class="k">driver</span>: <span class="v">app</span>, <span class="k">target</span>: <span class="v">Spotify</span>, <span class="k">label</span>: <span class="v">Spotify</span>}</pre>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <p>The app has no window of its own: it lives in the menu bar and starts at login.</p>
+    <ol class="steps">
+      <li><div><strong>Download and drag to Applications</strong><p>Open <code>Mackie.dmg</code> from the <a href="https://github.com/xgodev/mackie-control/releases/latest">latest release</a> and drag Mackie onto Applications.</p></div></li>
+      <li><div><strong>Let macOS open it</strong><p>The app is not notarized yet, so run this once in Terminal:</p><pre>xattr -dr com.apple.quarantine /Applications/Mackie.app</pre></div></li>
+      <li><div><strong>Open Mackie</strong><p>The icon shows up in the menu bar. A starter profile is written to <code>~/Library/Application Support/mackie-control/profile.yaml</code>; edit it there or with the gear in the panel.</p></div></li>
+    </ol>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <span>Mackie · MIT</span>
+  <a href="https://github.com/xgodev/mackie-control">GitHub</a>
+  <a href="https://github.com/xgodev/mackie-control/tree/main/docs">Documentation</a>
+  <span>Mackie Control is a protocol name; this project is not affiliated with Mackie.</span>
+</div></footer>
+</body>
+</html>

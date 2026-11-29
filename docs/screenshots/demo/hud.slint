@@ -1,0 +1,13 @@
+// Responsibility: the HUD with sample data, for docs/screenshots (scripts/screenshots.sh).
+import { Hud } from "../../../ui/hud.slint";
+
+export component HudDemo inherits Hud {
+    where: "HD 8";
+    what: "FADER 2";
+    name: "FRFR";
+    reading: "-6.0";
+    unit: "dB";
+    level: 0.58;
+    has-level: true;
+    visible-now: true;
+}

@@ -14,7 +14,30 @@ pitch bend and notes on both of its CoreMIDI ports changed none of its 1419
 parameters (measured 2026-09-20). A MIDI fader can never reach it directly — the
 computer has to translate.
 
+<p align="center">
+  <img src="docs/screenshots/panel.png" width="440" alt="The menu bar panel: banks as tabs, the scene, faders with mute and solo, and the player">
+</p>
+
+**Site:** <https://xgodev.github.io/mackie-control/>
+
 ## Install
+
+### The app
+
+1. Download `Mackie-<version>.dmg` from the [latest release](https://github.com/xgodev/mackie-control/releases/latest)
+   and drag **Mackie** onto **Applications**.
+2. The app is not notarized yet, so let macOS open it once:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Mackie.app
+   ```
+3. Open **Mackie**. It has no window: the icon shows up in the menu bar, and the bridge runs as a
+   LaunchAgent that starts at login. The first time, a starter profile is written to
+   `~/Library/Application Support/mackie-control/profile.yaml`; an agent already running a profile
+   keeps it.
+
+Building the `.dmg` yourself: `scripts/make-dmg.sh` (writes `dist/Mackie-<version>.dmg`).
+
+### From source
 
 ```bash
 cargo install --locked --git https://github.com/xgodev/mackie-control mackie-control
@@ -27,6 +50,16 @@ commit, so after a fix the same command plus a restart is the whole chain:
 cargo install --locked --force --git https://github.com/xgodev/mackie-control mackie-control
 mackie service restart
 ```
+
+## The menu bar
+
+| | |
+|---|---|
+| <img src="docs/screenshots/hud.png" width="320" alt="HUD"> | **HUD** — touch a fader or knob and the top right of the screen says which bank, which channel and the value, then fades out. |
+| <img src="docs/screenshots/editor.png" width="320" alt="Profile editor"> | **Profile editor** — the gear in the panel edits banks, what each fader drives, knobs and transport; Save writes the YAML. |
+
+The screenshots are rendered headless from sample data: `scripts/screenshots.sh`
+(`docs/screenshots/demo/*.slint`).
 
 ## Use
 
@@ -116,6 +149,7 @@ The skill must stay under `skills/`, which is where the plugin looks for it.
 
 ## Documentation
 
+- [`docs/index.html`](docs/index.html) — the site, served by GitHub Pages from `docs/`
 - [`docs/bridge.md`](docs/bridge.md) — the bridge, the drivers, the profile, the feedback
 - [`docs/smc-mixer.md`](docs/smc-mixer.md) — the M-VAVE SMC-Mixer, as measured
 - [`docs/protocol.md`](docs/protocol.md) — Mackie Control as this repo uses it

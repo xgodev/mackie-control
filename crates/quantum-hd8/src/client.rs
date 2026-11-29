@@ -51,8 +51,7 @@ pub const ECHO_TOLERANCE: f64 = 1e-3;
 pub const NOOP_TOLERANCE: f64 = 1e-4;
 const INITIAL_FR_COUNTER: u16 = 1;
 
-pub const NOT_RESPONDING: &str =
-    "ucdaemon did not answer: is Universal Control installed and its daemon running?";
+pub const NOT_RESPONDING: &str = "ucdaemon did not answer: is Universal Control installed and its daemon running?";
 
 #[derive(Debug)]
 pub enum Error {

@@ -1,0 +1,30 @@
+// Responsibility: the panel with sample data, for docs/screenshots (scripts/screenshots.sh).
+import { Panel } from "../../../ui/panel.slint";
+
+export component PanelDemo inherits Panel {
+    banks: ["HD 8", "Guitars", "Mac", "JoVee"];
+    bank: 0;
+    scenes: ["Rehearsal", "Recording", "Live"];
+    scene: 0;
+    device: "Quantum HD 8";
+    strips: [
+        { fader: 1, label: "MAIN", value: 0.72, known: true },
+        { fader: 2, label: "FRFR", value: 0.58, known: true },
+        { fader: 3, label: "PHONES 1", value: 0.44, known: true, muted: true },
+        { fader: 4, label: "PHONES 2", value: 0.31, known: true },
+        { fader: 5, label: "GUITAR 1", value: 0.66, known: true, soloed: true },
+        { fader: 6, label: "GUITAR 2", value: 0.5, known: true },
+    ];
+    player: "Spotify";
+    playing: true;
+    has-rewind: true;
+    has-play: true;
+    has-forward: true;
+    has-knob: true;
+    knob-number: 1;
+    knob-label: "Spotify";
+    knob-value: 0.6;
+    knob-known: true;
+    can-save-scene: true;
+    can-edit: true;
+}

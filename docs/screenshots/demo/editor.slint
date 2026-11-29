@@ -1,0 +1,22 @@
+// Responsibility: the profile editor with sample data, for docs/screenshots (scripts/screenshots.sh).
+import { Editor } from "../../../ui/editor.slint";
+
+export component EditorDemo inherits Editor {
+    banks: ["HD 8", "Guitars", "Mac", "JoVee"];
+    bank: 0;
+    section: "bank";
+    bank-name: "HD 8";
+    bank-driver: 0;
+    drivers: ["hd8", "mac", "app", "mk300", "ampero2"];
+    tabs: [
+        { label: "MAIN", used: true }, { label: "FRFR", used: true }, { label: "PHONES 1", used: true },
+        { label: "PHONES 2", used: true }, { label: "GUITAR 1", used: true }, { label: "GUITAR 2", used: true },
+        { label: "7", used: false }, { label: "8", used: false },
+    ];
+    slot: 1;
+    label: "FRFR";
+    driver: 0;
+    target: "aux/ch10/volume";
+    mute: "aux/ch10/mute";
+    output: true;
+}

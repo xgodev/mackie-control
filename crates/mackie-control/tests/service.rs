@@ -80,3 +80,52 @@ fn restart_kicks_the_running_agent() {
     service::restart(&mut l.run()).unwrap();
     assert_eq!(l.calls[0][..2], ["kickstart", "-k"]);
 }
+
+fn agent_args(home: &Path) -> Vec<String> {
+    let data = plist::Value::from_file(agent_path(home)).unwrap().into_dictionary().unwrap();
+    data["ProgramArguments"].as_array().unwrap().iter().map(|v| v.as_string().unwrap().to_string()).collect()
+}
+
+#[test]
+fn opening_the_app_the_first_time_writes_a_starter_profile_and_starts_the_agent() {
+    let home = tempfile::tempdir().unwrap();
+    let app = Path::new("/Applications/Mackie.app/Contents/MacOS/mackie");
+    let profile = service::open_app(&mut Launchctl::new(0, "").run(), home.path(), app).unwrap();
+    assert_eq!(profile, service::starter_profile_path(home.path()).canonicalize().unwrap());
+    let text = std::fs::read_to_string(&profile).unwrap();
+    assert!(text.contains("surface: smc-mixer"));
+    let args = agent_args(home.path());
+    assert_eq!(args[0], app.to_str().unwrap());
+    assert_eq!(args[2], profile.to_str().unwrap());
+}
+
+#[test]
+fn opening_the_app_again_keeps_the_profile_the_agent_already_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let rig = home.path().join("rig.yaml");
+    std::fs::write(&rig, "surface: smc-mixer\n").unwrap();
+    service::install(rig.to_str().unwrap(), &mut Launchctl::new(0, "").run(), home.path(), Path::new("/bin/mackie"))
+        .unwrap();
+    let app = Path::new("/Applications/Mackie.app/Contents/MacOS/mackie");
+    let profile = service::open_app(&mut Launchctl::new(0, "").run(), home.path(), app).unwrap();
+    assert_eq!(profile, rig.canonicalize().unwrap());
+    assert!(!service::starter_profile_path(home.path()).exists());
+    assert_eq!(agent_args(home.path())[0], app.to_str().unwrap());
+}
+
+#[test]
+fn opening_the_app_never_overwrites_an_edited_starter_profile() {
+    let home = tempfile::tempdir().unwrap();
+    let starter = service::starter_profile_path(home.path());
+    std::fs::create_dir_all(starter.parent().unwrap()).unwrap();
+    std::fs::write(&starter, "surface: smc-mixer\n# mine\n").unwrap();
+    service::open_app(&mut Launchctl::new(0, "").run(), home.path(), Path::new("/bin/mackie")).unwrap();
+    assert!(std::fs::read_to_string(&starter).unwrap().contains("# mine"));
+}
+
+#[test]
+fn only_the_binary_inside_an_app_bundle_installs_itself_when_run_bare() {
+    assert!(service::inside_app_bundle(Path::new("/Applications/Mackie.app/Contents/MacOS/mackie")));
+    assert!(!service::inside_app_bundle(Path::new("/Users/x/.cargo/bin/mackie")));
+    assert!(!service::inside_app_bundle(Path::new("/tmp/Contents/MacOS/mackie")));
+}

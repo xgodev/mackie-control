@@ -13,8 +13,9 @@ use mackie_control::{defaults, drivers, gui, profile, protocol, service, surface
 #[derive(Parser)]
 #[command(name = "mackie", version, about = "A Mackie Control surface driving audio gear through a YAML profile")]
 struct Cli {
+    /// Left out inside Mackie.app (opened from Finder): install and start the bridge agent.
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -136,7 +137,14 @@ fn service_cmd(action: &str, profile: Option<&str>) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let result = match cli.cmd {
+    let Some(cmd) = cli.cmd else {
+        if service::inside_app_bundle(&std::env::current_exe().unwrap_or_default()) {
+            return report(open_app());
+        }
+        let _ = <Cli as clap::CommandFactory>::command().print_help();
+        return ExitCode::FAILURE;
+    };
+    report(match cmd {
         Cmd::Bridge { profile, port, gui: false } => run(&profile, port.as_deref(), Deps::real()),
         Cmd::Bridge { profile, port, gui: true } => gui::run(&profile, port.as_deref()),
         Cmd::Surfaces => {
@@ -147,7 +155,19 @@ fn main() -> ExitCode {
         Cmd::Devices { profile } => devices(&profile),
         Cmd::Watch { seconds, surface, port } => watch(seconds, surface.as_deref(), port),
         Cmd::Service { action, profile } => service_cmd(&action, profile.as_deref()),
-    };
+    })
+}
+
+/// Opened from Finder: the agent runs this binary, so the menu bar icon comes up and stays at login.
+fn open_app() -> Result<(), String> {
+    let home = service::home();
+    let binary = std::env::current_exe().map_err(|e| e.to_string())?;
+    let profile = service::open_app(&mut service::launchctl, &home, &binary)?;
+    println!("bridge started with {}; log in {}", profile.display(), service::log_path(&home).display());
+    Ok(())
+}
+
+fn report(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

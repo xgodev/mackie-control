@@ -37,10 +37,7 @@ impl Client {
 
     /// A parameter's normalized value, from the state the daemon keeps sending.
     pub fn get(&self, path: &str) -> Result<f64> {
-        self.state
-            .get(path)
-            .and_then(Value::as_f64)
-            .ok_or_else(|| Error::Unknown(path.to_owned()))
+        self.state.get(path).and_then(Value::as_f64).ok_or_else(|| Error::Unknown(path.to_owned()))
     }
 
     /// Take in what the daemon sent since the last read or write, waiting at most [`CATCH_UP`] for more.
@@ -59,11 +56,7 @@ impl Client {
                 return Ok(false);
             }
         }
-        self.send(&ucnet::encode(
-            "PV",
-            &ucnet::pv_payload(path, normalized as f32),
-            self.device_cb,
-        ))?;
+        self.send(&ucnet::encode("PV", &ucnet::pv_payload(path, normalized as f32), self.device_cb))?;
         Ok(true)
     }
 
@@ -77,32 +70,20 @@ impl Client {
         let echo = self.drain_until(
             |m| {
                 m.code == "PV"
-                    && ucnet::parse_pv(m)
-                        .is_some_and(|(p, v)| p == path && (v - normalized).abs() < ECHO_TOLERANCE)
+                    && ucnet::parse_pv(m).is_some_and(|(p, v)| p == path && (v - normalized).abs() < ECHO_TOLERANCE)
             },
             WRITE_TIMEOUT,
         )?;
-        echo.and_then(|m| ucnet::parse_pv(&m))
-            .map(|(_, v)| v)
-            .ok_or_else(|| Error::WriteNotConfirmed(path.into()))
+        echo.and_then(|m| ucnet::parse_pv(&m)).map(|(_, v)| v).ok_or_else(|| Error::WriteNotConfirmed(path.into()))
     }
 
     /// Load a stored scene and wait for RecalledPreset. With `keep_gains`, every analogue preamp gain the
     /// scene changed is put back: loading a scene resets the gains on the rig.
     pub fn load_scene(&mut self, name: &str, keep_gains: bool) -> Result<SceneLoad> {
-        let preset_file = if name.ends_with(".scene") {
-            name.to_owned()
-        } else {
-            format!("{name}.scene")
-        };
-        let gain_paths: Vec<String> = (1..=8)
-            .map(|ch| format!("line/ch{ch}/preampgain"))
-            .collect();
+        let preset_file = if name.ends_with(".scene") { name.to_owned() } else { format!("{name}.scene") };
+        let gain_paths: Vec<String> = (1..=8).map(|ch| format!("line/ch{ch}/preampgain")).collect();
         let before: Vec<(String, f64)> = if keep_gains {
-            gain_paths
-                .iter()
-                .filter_map(|p| Some((p.clone(), self.get(p).ok()?)))
-                .collect()
+            gain_paths.iter().filter_map(|p| Some((p.clone(), self.get(p).ok()?))).collect()
         } else {
             Vec::new()
         };
@@ -119,16 +100,11 @@ impl Client {
             ",",
             ": ",
         );
-        self.send(&ucnet::encode(
-            "JM",
-            &ucnet::json_payload(&json),
-            self.device_cb,
-        ))?;
+        self.send(&ucnet::encode("JM", &ucnet::json_payload(&json), self.device_cb))?;
         let recalled = self.drain_until(
             |m| {
                 m.code == "JM"
-                    && ucnet::parse_json(m).and_then(|j| j.get("id").cloned())
-                        == Some(Value::from("RecalledPreset"))
+                    && ucnet::parse_json(m).and_then(|j| j.get("id").cloned()) == Some(Value::from("RecalledPreset"))
             },
             SCENE_LOAD_TIMEOUT,
         )?;
@@ -138,10 +114,7 @@ impl Client {
         // The daemon re-sends every PV after RecalledPreset: read until the link is quiet before comparing.
         self.drain_quiet(self.scene_quiet, self.scene_settle_max)?;
 
-        let mut load = SceneLoad {
-            preset_file,
-            ..SceneLoad::default()
-        };
+        let mut load = SceneLoad { preset_file, ..SceneLoad::default() };
         for (path, b) in before {
             let Ok(a) = self.get(&path) else { continue };
             if a == b {
@@ -149,9 +122,7 @@ impl Client {
             }
             match self.set_raw(&path, b) {
                 Ok(_) => load.gains.push((path, b, a)),
-                Err(e @ Error::WriteNotConfirmed(_)) => {
-                    load.failed.push((path, b, a, e.to_string()))
-                }
+                Err(e @ Error::WriteNotConfirmed(_)) => load.failed.push((path, b, a, e.to_string())),
                 Err(e) => return Err(e),
             }
         }

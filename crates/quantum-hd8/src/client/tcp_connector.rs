@@ -28,10 +28,7 @@ impl From<io::Error> for Error {
 impl Conn for Tcp {
     fn send(&self, data: &[u8]) -> io::Result<()> {
         use std::io::Write;
-        self.write
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .write_all(data)
+        self.write.lock().unwrap_or_else(|e| e.into_inner()).write_all(data)
     }
 
     fn recv(&self, timeout: Duration) -> io::Result<Recv> {
@@ -42,14 +39,7 @@ impl Conn for Tcp {
         match s.read(&mut buf) {
             Ok(0) => Ok(Recv::Closed),
             Ok(n) => Ok(Recv::Data(buf[..n].to_vec())),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                Ok(Recv::Timeout)
-            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(Recv::Timeout),
             Err(e) => Err(e),
         }
     }
@@ -63,10 +53,7 @@ pub fn tcp_connector() -> Connector {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host}:{port}")))?;
         let s = TcpStream::connect_timeout(&addr, timeout)?;
         s.set_nodelay(true)?;
-        Ok(Arc::new(Tcp {
-            write: Mutex::new(s.try_clone()?),
-            read: Mutex::new(s),
-        }) as Arc<dyn Conn>)
+        Ok(Arc::new(Tcp { write: Mutex::new(s.try_clone()?), read: Mutex::new(s) }) as Arc<dyn Conn>)
     })
 }
 
@@ -75,10 +62,7 @@ pub fn daemon_ports_from(netstat: &str) -> Vec<u16> {
     let mut ports = Vec::new();
     for line in netstat.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.contains(&"LISTEN")
-            && line.contains("ucdaemon")
-            && cols.len() > 3
-            && cols[3].starts_with("127.0.0.1.")
+        if cols.contains(&"LISTEN") && line.contains("ucdaemon") && cols.len() > 3 && cols[3].starts_with("127.0.0.1.")
         {
             if let Some(port) = cols[3].rsplit('.').next().and_then(|p| p.parse().ok()) {
                 if !ports.contains(&port) {
@@ -136,12 +120,7 @@ pub(super) fn parse_scene_list(m: &Message) -> Vec<String> {
         .get(14..)
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .and_then(|v| v.get("files").and_then(Value::as_array).cloned())
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|f| f.get("name")?.as_str().map(str::to_owned))
-                .collect()
-        })
+        .map(|files| files.iter().filter_map(|f| f.get("name")?.as_str().map(str::to_owned)).collect())
         .unwrap_or_default()
 }
 
@@ -171,12 +150,7 @@ pub(super) fn list_scenes(counter: u16) -> Vec<u8> {
 impl Client {
     /// A client for the real daemon: TCP, with discovery and the session cache in the home directory.
     pub fn new() -> Self {
-        Self::with(
-            tcp_connector(),
-            true,
-            Box::new(daemon_ports),
-            default_session_cache(),
-        )
+        Self::with(tcp_connector(), true, Box::new(daemon_ports), default_session_cache())
     }
 
     /// Everything injected (the tests): discovery only when asked for, and no cache unless given one.
@@ -214,9 +188,7 @@ impl Client {
     }
 
     pub(super) fn conn(&self) -> Result<&Arc<dyn Conn>> {
-        self.conn
-            .as_ref()
-            .ok_or_else(|| Error::Io(io::Error::new(io::ErrorKind::NotConnected, "not connected")))
+        self.conn.as_ref().ok_or_else(|| Error::Io(io::Error::new(io::ErrorKind::NotConnected, "not connected")))
     }
 
     pub(super) fn send(&self, data: &[u8]) -> Result<()> {
@@ -243,11 +215,7 @@ impl Client {
         let current = (self.port, self.device_cb);
         self.close();
         let mut ports = vec![self.port];
-        ports.extend(
-            (self.ports_finder)()
-                .into_iter()
-                .filter(|&p| p != self.port),
-        );
+        ports.extend((self.ports_finder)().into_iter().filter(|&p| p != self.port));
         let last = self.device_cb[2] as i32;
         let mut sessions: Vec<u8> = (0..=255).collect();
         sessions.sort_by_key(|&b| ((b as i32 - last).abs(), b));
@@ -273,9 +241,7 @@ impl Client {
         let Some(path) = &self.session_cache else {
             return;
         };
-        let Some(saved) = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        let Some(saved) = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
         else {
             return;
         };
@@ -297,34 +263,16 @@ impl Client {
             let _ = std::fs::create_dir_all(dir);
         }
         // A cache that cannot be written only costs a rescan.
-        let _ = std::fs::write(
-            path,
-            format!(
-                "{{\"port\": {}, \"session\": {}}}",
-                self.port, self.device_cb[2]
-            ),
-        );
+        let _ = std::fs::write(path, format!("{{\"port\": {}, \"session\": {}}}", self.port, self.device_cb[2]));
     }
 
     pub(super) fn connect_once(&mut self) -> Result<()> {
         let conn = (self.connector)(&self.host, self.port, self.connect_timeout)?;
         self.conn = Some(conn);
         self.decoder = Decoder::new();
-        self.send(&ucnet::encode(
-            "UM",
-            &UDP_DISCOVERY_PORT.to_le_bytes(),
-            UM_CB,
-        ))?;
-        self.send(&ucnet::encode(
-            "JM",
-            &ucnet::json_payload(&subscribe_json()),
-            self.device_cb,
-        ))?;
-        self.send(&ucnet::encode(
-            "FR",
-            &list_scenes(INITIAL_FR_COUNTER),
-            self.device_cb,
-        ))?;
+        self.send(&ucnet::encode("UM", &UDP_DISCOVERY_PORT.to_le_bytes(), UM_CB))?;
+        self.send(&ucnet::encode("JM", &ucnet::json_payload(&subscribe_json()), self.device_cb))?;
+        self.send(&ucnet::encode("FR", &list_scenes(INITIAL_FR_COUNTER), self.device_cb))?;
 
         // State (ZM/ZB) and the scene list (FD) can arrive split across reads at any byte. Wait for both
         // under one deadline, so a daemon that answers state but never sends FD does not hang connect().
@@ -332,11 +280,7 @@ impl Client {
         let deadline = Instant::now() + self.connect_timeout;
         while !(got_state && got_scenes) {
             let left = deadline.saturating_duration_since(Instant::now());
-            let data = if left.is_zero() {
-                Recv::Timeout
-            } else {
-                self.conn()?.recv(left)?
-            };
+            let data = if left.is_zero() { Recv::Timeout } else { self.conn()?.recv(left)? };
             let Recv::Data(data) = data else {
                 if !got_state {
                     return Err(Error::NotResponding);
