@@ -195,6 +195,7 @@ fn run_on(midi: &FakeMidi, yaml: &'static str) -> Vec<String> {
         }),
         transport: false,
         load: Box::new(move |_| parse_str(yaml)),
+        panel: None,
     };
     run("ignored.yaml", None, deps).unwrap();
     let out = lines.lock().unwrap().clone();
@@ -250,4 +251,44 @@ fn the_bridge_runs_against_the_expanded_profile() {
     let midi = FakeMidi::new(vec![Ok(strings(&["SMC-Mixer Bluetooth"]))]);
     let lines = run_on(&midi, "banks:\n  - name: HD 8\n    driver: hd8\n");
     assert!(lines.iter().any(|l| l.contains("-> HD 8 IN, HD 8 OUT")), "{lines:?}");
+}
+
+// -- the panel -------------------------------------------------------------------------------------------
+
+#[test]
+fn the_run_hands_the_panel_facts_and_changes_and_takes_its_commands() {
+    use mackie_control::run::Panel;
+    use mackie_control::view::{Command, Facts};
+    use std::sync::mpsc::channel;
+
+    temp_state();
+    let fake = crate::common::Fake::new();
+    let midi = FakeMidi::new(vec![on(), on(), on(), on(), on(), on(), on(), on(), on(), on()]);
+    midi.world().incoming = vec![vec![0x90, mackie_control::protocol::MUTE, 127]]; // M1 pressed
+    let (changes_tx, changes) = channel();
+    let (commands, commands_rx) = channel();
+    commands.send(Command::Fader(1, 0.9)).unwrap();
+    let facts = Arc::new(Mutex::new(Facts::default()));
+    let m = midi.clone();
+    let f = fake.clone();
+    let deps = Deps {
+        midi: Box::new(midi.clone()),
+        log: Arc::new(|_| {}),
+        sleep: Box::new(move |_| m.tick()),
+        watch: 1.0,
+        factory: Box::new(move || -> Factory {
+            let f = f.clone();
+            Box::new(move |name: &str| Ok(f.driver(name)))
+        }),
+        transport: false,
+        load: Box::new(|_| {
+            parse_str("banks: [{name: rig, faders: {1: {driver: fake, target: main, label: MAIN, mute: main/mute}}}]")
+        }),
+        panel: Some(Panel { facts: facts.clone(), changes: changes_tx, commands: commands_rx }),
+    };
+    run("ignored.yaml", None, deps).unwrap();
+    assert_eq!(fake.value("main"), 0.9);
+    let places: Vec<String> = changes.try_iter().map(|c| c.place).collect();
+    assert!(places.contains(&"rig · MUTE 1".to_string()), "{places:?}");
+    assert_eq!(facts.lock().unwrap().faders.len(), 1);
 }
