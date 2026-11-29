@@ -27,8 +27,9 @@ computer has to translate.
 Built and measured on the **M-VAVE SMC-Mixer** (photo: M-VAVE): eight faders, eight
 endless knobs, M/S/R per channel and a transport row, over USB or Bluetooth.
 Any Mackie Control surface works.
-Buy the SMC-Mixer on **[Mercado Livre](https://meli.la/32tZ3nU)** or
-**[Amazon](https://www.amazon.com.br/dp/B0D9NQHRCR?tag=mackiecontrol-20)** — affiliate links: a purchase
+Buy the SMC-Mixer on **[Mercado Livre](https://meli.la/32tZ3nU)**,
+**[Amazon](https://www.amazon.com.br/dp/B0D9NQHRCR?tag=mackiecontrol-20)** or
+**[AliExpress](https://s.click.aliexpress.com/e/_c3V9lBk1)** — affiliate links: a purchase
 through it supports this project at no extra cost to you.
 
 ## Install
