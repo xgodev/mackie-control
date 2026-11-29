@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 
-
 use crate::profile::Destination;
 
 pub mod hd8;
@@ -105,6 +104,12 @@ pub trait Driver: Send {
     /// device, reads them with read() and flips them with toggle().
     fn switches(&self) -> &'static [(&'static str, &'static str)] {
         &[]
+    }
+
+    /// Whether the target exists in the mode the device is in now: the HD 8's aux buses do not in Mixer
+    /// Bypass. The panel hides a fader whose target is not there. Asked off the MIDI thread.
+    fn available(&mut self, _target: &str) -> bool {
+        true
     }
 
     fn scenes(&mut self) -> Result<Vec<String>> {

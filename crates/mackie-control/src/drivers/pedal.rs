@@ -87,12 +87,17 @@ pub(crate) fn page(which: &str, blocks: Vec<Block>, volume: (&str, &str)) -> Res
     };
     let mut faders: BTreeMap<u32, LiveFader> = match which {
         PAGE_1 => blocks.into_iter().take(PER_PAGE).map(fader).zip(1..).map(|(f, n)| (n, f)).collect(),
-        PAGE_2 => blocks.into_iter().skip(PER_PAGE).take(PER_PAGE - 1).map(fader).zip(1..).map(|(f, n)| (n, f)).collect(),
+        PAGE_2 => {
+            blocks.into_iter().skip(PER_PAGE).take(PER_PAGE - 1).map(fader).zip(1..).map(|(f, n)| (n, f)).collect()
+        }
         _ => return unsupported(format!("no page '{which}'")),
     };
     if which == PAGE_2 {
         let (target, label) = volume;
-        faders.insert(8, LiveFader { target: target.into(), label: label.into(), group: "out".into(), ..Default::default() });
+        faders.insert(
+            8,
+            LiveFader { target: target.into(), label: label.into(), group: "out".into(), ..Default::default() },
+        );
     }
     Ok(faders)
 }

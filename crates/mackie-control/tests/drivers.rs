@@ -223,6 +223,17 @@ fn hd8_bypass_is_on_while_the_mixer_mode_is_zero_and_flips_it() {
 }
 
 #[test]
+fn hd8_in_bypass_has_only_the_global_targets() {
+    let c = FakeClient::new(Writes::Land);
+    c.ucd.lock().unwrap().values.insert("global/mixerMode".into(), 0.0);
+    let mut d = hd8_on(&c);
+    assert!(d.available(MAIN));
+    assert!(!d.available("aux/ch10/volume"));
+    c.ucd.lock().unwrap().values.insert("global/mixerMode".into(), 1.0);
+    assert!(d.available("aux/ch10/volume"));
+}
+
+#[test]
 fn hd8_bypass_the_daemon_does_not_confirm_is_an_error_not_a_panic() {
     let c = FakeClient::new(Writes::Stale);
     c.ucd.lock().unwrap().values.insert("global/mixerMode".into(), 1.0);
@@ -731,8 +742,7 @@ fn ampero_blocks_are_faders_in_screen_order() {
     let fake = ampero_fake();
     let mut d = ampero(&fake);
     let first = d.live_faders("blocks 1").unwrap();
-    let labels: Vec<(u32, &str, &str)> =
-        first.iter().map(|(n, f)| (*n, f.label.as_str(), f.target.as_str())).collect();
+    let labels: Vec<(u32, &str, &str)> = first.iter().map(|(n, f)| (*n, f.label.as_str(), f.target.as_str())).collect();
     // The delay is in slot 3 but shows first; empty slots are left out; the fader is Level, else Output.
     assert_eq!(labels, [(1, "Analog Delay M", "slot:3:3"), (2, "Comprosso", "slot:0:1")]);
     assert_eq!(first[&1].mute.as_deref(), Some("power:3"));
@@ -943,7 +953,13 @@ impl Mcp for FakeMcp {
 }
 
 fn live(target: &str, label: &str, group: &str) -> LiveFader {
-    LiveFader { target: target.into(), label: label.into(), group: group.into(), mute: Some(format!("mute:{target}")), knobs: Vec::new() }
+    LiveFader {
+        target: target.into(),
+        label: label.into(),
+        group: group.into(),
+        mute: Some(format!("mute:{target}")),
+        knobs: Vec::new(),
+    }
 }
 
 #[test]

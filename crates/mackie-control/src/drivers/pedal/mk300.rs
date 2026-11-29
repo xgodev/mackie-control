@@ -120,7 +120,11 @@ impl Mk300 {
             target: level(&names).map_or(format!("none:{b}"), |k| format!("knob:{b}:{k}")),
             label,
             power: format!("power:{b}"),
-            knobs: knobs.iter().enumerate().map(|(k, n)| LiveKnob { target: format!("knob:{b}:{k}"), label: n.clone() }).collect(),
+            knobs: knobs
+                .iter()
+                .enumerate()
+                .map(|(k, n)| LiveKnob { target: format!("knob:{b}:{k}"), label: n.clone() })
+                .collect(),
         }
     }
 }

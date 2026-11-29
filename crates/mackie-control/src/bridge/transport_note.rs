@@ -136,10 +136,10 @@ impl Bridge {
                 .map(|(n, f)| {
                     let label = if f.label.is_empty() { f.target.clone() } else { f.label };
                     if !f.knobs.is_empty() {
-                        let turned = f.knobs.into_iter().map(|k| Destination {
-                            label: k.label,
-                            ..Destination::new(name, Some(&k.target))
-                        });
+                        let turned = f
+                            .knobs
+                            .into_iter()
+                            .map(|k| Destination { label: k.label, ..Destination::new(name, Some(&k.target)) });
                         knobs.insert(n, turned.collect());
                     }
                     let dest =

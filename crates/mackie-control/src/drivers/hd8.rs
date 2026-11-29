@@ -267,6 +267,11 @@ impl Driver for Hd8 {
         &[("Bypass", BYPASS)]
     }
 
+    /// In Mixer Bypass only `global/*` exists (`docs/bridge.md`). A mode that cannot be read hides nothing.
+    fn available(&mut self, target: &str) -> bool {
+        target.starts_with("global/") || target == BYPASS || self.read(BYPASS).ok().flatten() != Some(1.0)
+    }
+
     fn scenes(&mut self) -> Result<Vec<String>> {
         let names = self.client()?.scenes();
         Ok(names.into_iter().map(|n| n.strip_suffix(".scene").map(Into::into).unwrap_or(n)).collect())

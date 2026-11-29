@@ -111,7 +111,14 @@ impl Ampero2 {
     }
 
     pub fn with(connect: Connect<Box<dyn AmperoClient>>) -> Self {
-        Ampero2 { pedal: Pedal::new("Ampero II", connect), written: None, names: None, image: None, scene: 0, read_at: None }
+        Ampero2 {
+            pedal: Pedal::new("Ampero II", connect),
+            written: None,
+            names: None,
+            image: None,
+            scene: 0,
+            read_at: None,
+        }
     }
 
     /// Which patch and scene are on, at most once a second; the image only when the patch changed.

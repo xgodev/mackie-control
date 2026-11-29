@@ -53,10 +53,15 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
     let bank = profile.bank(facts.bank as i64);
     let shown: Vec<usize> =
         if facts.visible.is_empty() { (0..profile.banks.len()).collect() } else { facts.visible.clone() };
-    let strips = facts
+    let present: Vec<(u32, &Destination)> = facts
         .faders
         .iter()
-        .map(|(&n, dest)| {
+        .filter(|(_, dest)| driver(&dest.driver, drivers, factory).is_none_or(|d| d.available(dest.target())))
+        .map(|(&n, dest)| (n, dest))
+        .collect();
+    let strips = present
+        .into_iter()
+        .map(|(n, dest)| {
             let muted = match &dest.mute {
                 Some(mute) => driver(&dest.driver, drivers, factory)
                     .and_then(|d| d.read(mute).ok().flatten())

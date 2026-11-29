@@ -221,3 +221,14 @@ fn a_switch_the_device_refuses_is_a_log_line_and_nothing_else() {
     assert!(b.take_changes().is_empty());
     assert!(logged(&lines).iter().any(|l| l.contains("!! fake Bypass")));
 }
+
+#[test]
+fn a_fader_whose_target_the_device_does_not_have_now_is_not_shown() {
+    let fake = Fake::new();
+    fake.get().absent = vec!["phones".into()];
+    let yaml = profile();
+    let (b, _) = bridge(&yaml, &fake);
+    let s = shot(&yaml, &fake, &b);
+    let shown: Vec<u32> = s.strips.iter().map(|st| st.fader).collect();
+    assert_eq!(shown, [1, 5, 6]);
+}
