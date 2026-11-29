@@ -62,6 +62,9 @@ pub fn run(link: Link) -> Result<(), String> {
         let open = open.clone();
         let closed_at = closed_at.clone();
         panel.window().on_winit_window_event(move |window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                eprintln!("panel: focused {focused}");
+            }
             if let WindowEvent::Focused(false) = event {
                 let _ = window.hide();
                 open.store(false, Ordering::Relaxed);
@@ -93,6 +96,9 @@ pub fn run(link: Link) -> Result<(), String> {
         timer.start(slint::TimerMode::Repeated, TICK, move || {
             let (Some(panel), Some(hud)) = (panel.upgrade(), hud.upgrade()) else { return };
             for event in clicked.try_iter() {
+                if let TrayIconEvent::Click { button, button_state, rect, .. } = &event {
+                    eprintln!("menu bar icon: {button:?} {button_state:?} at {rect:?}");
+                }
                 if let TrayIconEvent::Click {
                     rect,
                     button: MouseButton::Left,
@@ -247,6 +253,8 @@ fn show_panel(panel: &Panel, icon: tray_icon::Rect) {
     let y = icon.position.y + icon.size.height as f64 + 4.0;
     panel.window().set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     panel.window().with_winit_window(|w| w.focus_window());
+    let size = panel.window().size();
+    eprintln!("panel: shown at {x:.0},{y:.0}, {}x{}, visible {}", size.width, size.height, panel.window().is_visible());
 }
 
 fn show_hud(hud: &Hud, text: &HudText) {
