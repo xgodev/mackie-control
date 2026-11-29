@@ -42,6 +42,9 @@ pub const SCENE_QUIET: Duration = Duration::from_millis(300);
 pub const SCENE_SETTLE_MAX: Duration = Duration::from_secs(3);
 pub const SCENE_LOAD_TIMEOUT: Duration = Duration::from_secs(3);
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long [`Client::catch_up`] waits for more once nothing is waiting: short, since a read can run on
+/// the MIDI thread.
+pub const CATCH_UP: Duration = Duration::from_millis(2);
 /// Echo tolerance: the daemon answers a write with a PV rounded to four places.
 pub const ECHO_TOLERANCE: f64 = 1e-3;
 /// A write equal to the current value is not echoed, so it is not sent.

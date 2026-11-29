@@ -38,6 +38,8 @@ struct Ucd {
     closed: bool,
     /// Writes sent to the daemon; each unconfirmed one costs the bridge a full second.
     sent: usize,
+    /// Values another client changed, sent by the daemon and not yet read off the socket.
+    arrived: Vec<(String, f64)>,
 }
 
 #[derive(Clone)]
@@ -87,6 +89,22 @@ impl Client for FakeClient {
     fn close(&mut self) {
         self.ucd.lock().unwrap().closed = true;
     }
+
+    fn catch_up(&mut self) -> Result<(), Error> {
+        let mut ucd = self.ucd.lock().unwrap();
+        let arrived = std::mem::take(&mut ucd.arrived);
+        ucd.values.extend(arrived);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_read_takes_in_what_moved_on_the_interface_since_the_last_one() {
+    let c = FakeClient::new(Writes::Land);
+    let mut d = hd8_on(&c);
+    assert_eq!(d.read(MAIN).unwrap(), Some(0.5));
+    c.ucd.lock().unwrap().arrived.push((MAIN.into(), 0.9));
+    assert_eq!(d.read(MAIN).unwrap(), Some(0.9));
 }
 
 fn no_clock() -> Box<dyn Fn() -> f64 + Send> {

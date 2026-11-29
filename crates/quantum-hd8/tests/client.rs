@@ -473,6 +473,28 @@ fn writer(fake: Fake) -> (Client, Arc<Fake>) {
 }
 
 #[test]
+fn catch_up_takes_in_what_another_client_changed_without_writing() {
+    let (mut c, fake) = writer(Fake {
+        quiet: true,
+        ..Fake::new(vec![pv("line/ch1/preampgain", 0.7)])
+    });
+    assert!((c.get("line/ch1/preampgain").unwrap() - 0.26).abs() < 1e-4);
+    c.catch_up().unwrap();
+    assert!((c.get("line/ch1/preampgain").unwrap() - 0.7).abs() < 1e-4);
+    assert!(fake.tx().is_empty());
+}
+
+#[test]
+fn catch_up_with_nothing_waiting_leaves_the_state_alone() {
+    let (mut c, _) = writer(Fake {
+        quiet: true,
+        ..Fake::default()
+    });
+    c.catch_up().unwrap();
+    assert!((c.get("line/ch1/preampgain").unwrap() - 0.26).abs() < 1e-4);
+}
+
+#[test]
 fn set_raw_waits_for_the_echo() {
     let (mut c, _) = writer(Fake {
         echo: true,

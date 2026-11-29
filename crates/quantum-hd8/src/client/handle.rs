@@ -43,6 +43,13 @@ impl Client {
             .ok_or_else(|| Error::Unknown(path.to_owned()))
     }
 
+    /// Take in what the daemon sent since the last read or write, waiting at most [`CATCH_UP`] for more.
+    /// A client that only reads needs this: the state moves only while messages are read, and nothing else
+    /// reads them between writes.
+    pub fn catch_up(&mut self) -> Result<()> {
+        self.drain_until(|_| false, CATCH_UP).map(drop)
+    }
+
     /// Write a normalized value and wait for the daemon's echo of it. A value the state already holds is
     /// not sent: the daemon would not echo it, and the write would look refused.
     pub fn set_raw(&mut self, path: &str, normalized: f64) -> Result<f64> {

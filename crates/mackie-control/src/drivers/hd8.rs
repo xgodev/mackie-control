@@ -36,6 +36,10 @@ pub trait Client: Send {
     fn scenes(&mut self) -> Vec<String>;
     fn load_scene(&mut self, name: &str, keep_gains: bool) -> std::result::Result<(), Error>;
     fn close(&mut self) {}
+    /// Take in what the daemon sent since the last call: values moved by another client or on the box.
+    fn catch_up(&mut self) -> std::result::Result<(), Error> {
+        Ok(())
+    }
 }
 
 impl Client for quantum_hd8::Client {
@@ -57,6 +61,10 @@ impl Client for quantum_hd8::Client {
 
     fn close(&mut self) {
         quantum_hd8::Client::close(self)
+    }
+
+    fn catch_up(&mut self) -> std::result::Result<(), Error> {
+        quantum_hd8::Client::catch_up(self)
     }
 }
 
@@ -151,7 +159,11 @@ impl Driver for Hd8 {
     }
 
     fn read(&mut self, target: &str) -> Result<Option<f64>> {
-        self.retry(|c| c.get(target)).map(Some)
+        self.retry(|c| {
+            c.catch_up()?;
+            c.get(target)
+        })
+        .map(Some)
     }
 
     fn write(&mut self, target: &str, value: f64) -> Result<()> {
