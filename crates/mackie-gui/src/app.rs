@@ -16,7 +16,7 @@ use mackie_view::{Change, Command, Snapshot};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::event_loop::EventLoop;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
-use slint::{ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::shown::{coalesce, HudText, Player};
@@ -209,13 +209,31 @@ fn wire_panel(panel: &Panel, pending: &Rc<RefCell<Vec<Command>>>) {
     });
 }
 
+/// Rows that changed are rewritten in place: a new model would rebuild every fader on screen and drop the
+/// one the mouse is dragging.
+fn sync<T: Clone + PartialEq + 'static>(current: ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
+    if let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() {
+        if model.row_count() == rows.len() {
+            for (i, row) in rows.into_iter().enumerate() {
+                if model.row_data(i).as_ref() != Some(&row) {
+                    model.set_row_data(i, row);
+                }
+            }
+            return None;
+        }
+    }
+    Some(ModelRc::new(VecModel::from(rows)))
+}
+
 fn fill_panel(panel: &Panel, s: &Snapshot) {
-    let names = |v: &[String]| -> ModelRc<SharedString> {
-        ModelRc::new(VecModel::from(v.iter().map(SharedString::from).collect::<Vec<_>>()))
-    };
-    panel.set_banks(names(&s.banks));
+    let names = |v: &[String]| v.iter().map(SharedString::from).collect::<Vec<_>>();
+    if let Some(m) = sync(panel.get_banks(), names(&s.banks)) {
+        panel.set_banks(m);
+    }
     panel.set_bank(s.bank as i32);
-    panel.set_scenes(names(&s.scenes));
+    if let Some(m) = sync(panel.get_scenes(), names(&s.scenes)) {
+        panel.set_scenes(m);
+    }
     panel.set_scene(s.scene.map(|i| i as i32).unwrap_or(-1));
     let strips: Vec<StripData> = s
         .strips
@@ -229,7 +247,9 @@ fn fill_panel(panel: &Panel, s: &Snapshot) {
             soloed: st.soloed,
         })
         .collect();
-    panel.set_strips(ModelRc::new(VecModel::from(strips)));
+    if let Some(m) = sync(panel.get_strips(), strips) {
+        panel.set_strips(m);
+    }
     let player = Player::of(s);
     panel.set_player(player.name.into());
     panel.set_playing(player.playing);
