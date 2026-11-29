@@ -175,15 +175,22 @@ impl Bridge {
         }
     }
 
-    /// The knobs of the block S selected in this bank, if it selected one.
-    pub fn selected_knobs(&self) -> Option<&Vec<Destination>> {
-        let n = self.selected.get(&self.bank_index)?;
-        self.live_knobs.get(&self.bank_index)?.get(n)
+    /// The block the knobs turn on this bank: the one S picked, else the first block. On a pedal bank the
+    /// knobs always belong to the pedal (2026-11-29: "os knobs tem que ser para o pedal corrente").
+    pub fn selected_block(&self) -> Option<u32> {
+        let knobs = self.live_knobs.get(&self.bank_index)?;
+        self.selected.get(&self.bank_index).copied().or_else(|| knobs.keys().next().copied())
     }
 
-    /// What knob `n` turns: the selected block's parameter when a block is selected -- it wins over a
-    /// global knob, or the knob would keep turning Spotify while João edits a pedal (2026-11-28) -- else the
-    /// global knob, else the bank's.
+    /// The knobs of the block the knobs turn on this bank, if it is a bank of blocks.
+    pub fn selected_knobs(&self) -> Option<&Vec<Destination>> {
+        let n = self.selected_block()?;
+        self.live_knobs.get(&self.bank_index)?.get(&n)
+    }
+
+    /// What knob `n` turns: on a bank of blocks, the selected block's parameter -- it wins over a global
+    /// knob, or the knob would keep turning Spotify while João edits a pedal (2026-11-28) -- else the global
+    /// knob, else the bank's.
     pub fn knob(&self, n: u32) -> Option<Destination> {
         if let Some(knobs) = self.selected_knobs() {
             return knobs.get(n as usize - 1).cloned();
@@ -191,24 +198,18 @@ impl Bridge {
         self.profile.globals.encoders.get(&n).or_else(|| self.base().encoders.get(&n)).cloned()
     }
 
-    /// S on a live fader that carries knobs (a pedal block) selects it for the knobs; S again lets go.
-    /// True when it did, so S does not solo it as well.
+    /// S on a live fader that carries knobs (a pedal block) selects it for the knobs; S on the selected one
+    /// keeps it, since the knobs stay on the pedal. True when it was a block, so S does not solo it as well.
     pub(super) fn select_block(&mut self, fader: u32) -> bool {
         let i = self.bank_index;
         let Some(knobs) = self.live_knobs.get(&i).and_then(|k| k.get(&fader)) else { return false };
         let shown: Vec<&str> = knobs.iter().map(|d| d.label.as_str()).collect();
         let shown = shown.join(", ");
         let label = self.faders().get(&fader).map(|d| d.label.clone()).unwrap_or_default();
-        let on = self.selected.get(&i) != Some(&fader);
-        if on {
-            self.selected.insert(i, fader);
-            self.log(&format!("  -> knobs on {label}: {shown}"));
-        } else {
-            self.selected.remove(&i);
-            self.log(&format!("  -> knobs off {label}"));
-        }
+        self.selected.insert(i, fader);
+        self.log(&format!("  -> knobs on {label}: {shown}"));
         let place = format!("{} · SELECT {fader}", self.base().name);
-        self.changes.push(Change { place, label, reading: Reading::On(on) });
+        self.changes.push(Change { place, label, reading: Reading::On(true) });
         self.push_state();
         true
     }
@@ -218,9 +219,23 @@ impl Bridge {
         self.profile.globals.faders.get(&fader).or_else(|| self.faders().get(&fader)).cloned()
     }
 
+    /// BANK ◀▶: the next page of a bank that has more than one, round and round; on a bank of one page,
+    /// the next bank.
+    pub fn step_page(&mut self, step: i64) {
+        let pages = self.profile.pages(self.bank_index);
+        if pages.len() < 2 {
+            return self.step_bank(step);
+        }
+        let at = pages.iter().position(|&i| i == self.bank_index).unwrap_or(0) as i64;
+        self.select_bank(pages[(at + step).rem_euclid(pages.len() as i64) as usize]);
+    }
+
+    /// ▲▼: the next bank, landing on its first page; a bank's further pages are not stops.
+    ///
     /// Stop at the ends instead of wrapping: one press too many must not put the rig in a device the user
     /// was walking away from. A bank whose device is unplugged is walked past, as if it were not there.
     pub fn step_bank(&mut self, step: i64) {
+        self.bank_index = self.profile.head(self.bank_index);
         let len = self.profile.banks.len() as i64;
         let (mut i, mut left, mut target) = (self.bank_index as i64, step.abs(), self.bank_index);
         while left > 0 {
@@ -228,7 +243,7 @@ impl Bridge {
             if i < 0 || i >= len {
                 break;
             }
-            if !self.absent.contains(&(i as usize)) {
+            if !self.absent.contains(&(i as usize)) && !self.profile.banks[i as usize].continues {
                 target = i as usize;
                 left -= 1;
             }
@@ -264,9 +279,11 @@ impl Bridge {
         }
     }
 
-    /// The banks on show, as indexes into the profile: what the panel lists and the lamps count.
+    /// The banks on show, as indexes into the profile: what the panel lists and the lamps count. A bank's
+    /// further pages are not banks of their own.
     pub fn visible(&self) -> Vec<usize> {
-        (0..self.profile.banks.len()).filter(|i| !self.absent.contains(i)).collect()
+        let banks = &self.profile.banks;
+        (0..banks.len()).filter(|&i| !self.absent.contains(&i) && !banks[i].continues).collect()
     }
 
     // -- scenes --------------------------------------------------------------------------------------
@@ -274,11 +291,11 @@ impl Bridge {
     /// Where the current device is in its scene list. Kept per device: one shared position made the HD 8
     /// think it was on the Ampero's scene 7 (2026-09-22).
     pub fn scene_index(&self) -> Option<usize> {
-        self.scene_of.get(&self.bank_index).copied().flatten()
+        self.scene_of.get(&self.profile.head(self.bank_index)).copied().flatten()
     }
 
     pub(super) fn set_scene_index(&mut self, value: Option<usize>) {
-        self.scene_of.insert(self.bank_index, value);
+        self.scene_of.insert(self.profile.head(self.bank_index), value);
         self.remember();
     }
 
@@ -389,7 +406,13 @@ impl Bridge {
         self.live_due = true;
         self.remember();
         self.took_over.clear();
-        let line = format!("** bank {}/{}: {}", i + 1, self.profile.banks.len(), self.base().name);
+        let pages = self.profile.pages(i);
+        let page = if pages.len() > 1 {
+            format!(" page {}/{}", pages.iter().position(|&p| p == i).unwrap_or(0) + 1, pages.len())
+        } else {
+            String::new()
+        };
+        let line = format!("** bank {}/{}: {}{page}", i + 1, self.profile.banks.len(), self.base().name);
         self.log(&line);
         self.changes.push(Change { place: "BANK".into(), label: self.base().name.clone(), reading: Reading::Picked });
         self.push_state();
@@ -398,7 +421,8 @@ impl Bridge {
 
     /// The number shown counts only the banks on show: the first one is always the first lamp.
     pub fn flash_bank(&mut self) {
-        let n = self.visible().iter().position(|&i| i == self.bank_index).unwrap_or(self.bank_index);
+        let head = self.profile.head(self.bank_index);
+        let n = self.visible().iter().position(|&i| i == head).unwrap_or(head);
         self.flash_number(n, protocol::REC);
     }
 

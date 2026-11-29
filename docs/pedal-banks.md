@@ -9,9 +9,9 @@ is built from the open project. Approved by João on 2026-11-28.
 | fader n | the level of the n-th block of the chain (its `Level`, `Output`, `Volume`, `VOL` or `Mix` parameter, the first found; on the Ampero, else its first parameter) |
 | fader label | the block's model name (catalog of each driver; an MK-300 user import shows its import name) |
 | M n | block n on/off (the mute lamp is lit while the block is **off**) |
-| S n | selects block n: the eight knobs become its parameters, in catalog order, and S n lights. S n again lets go. While a block is selected its knobs win over the profile's global knobs |
+| S n | selects block n: the eight knobs become its parameters, in catalog order, and S n lights. With none picked, the knobs turn the first block: on a pedal bank they always belong to the pedal, never to a global knob (2026-11-29) |
 | ◀ ▶ | previous/next preset or patch (unchanged) |
-| ▲ ▼ | page 2 (`MK-300 2`, `AMPERO 2`): blocks 9 and up, and the preset/patch volume on fader 8 |
+| BANK ◀ ▶ | page 2 of the same bank: blocks 9 and up, and the preset/patch volume on fader 8. No tab of its own in the panel; ▲ ▼ step to the next bank and skip it (2026-11-29) |
 | R n | Ampero: scene n of the patch (R1–R5). MK-300 (no scenes): loads preset n |
 
 Blocks with more than eight parameters reach only the first eight from the

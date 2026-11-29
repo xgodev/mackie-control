@@ -179,13 +179,20 @@ pub fn buttons(name: &str) -> &'static [(&'static str, &'static str)] {
 pub struct DefaultBank {
     pub name: String,
     pub live: Option<String>,
+    /// A further page of the bank before it: same name, no tab of its own.
+    pub continues: bool,
     pub faders: BTreeMap<u32, Destination>,
 }
 
 fn pages(name: &str) -> Vec<DefaultBank> {
-    [(name.to_string(), pedal::PAGE_1), (format!("{name} 2"), pedal::PAGE_2)]
+    [(pedal::PAGE_1, false), (pedal::PAGE_2, true)]
         .into_iter()
-        .map(|(name, live)| DefaultBank { name, live: Some(live.into()), faders: BTreeMap::new() })
+        .map(|(live, continues)| DefaultBank {
+            name: name.to_string(),
+            live: Some(live.into()),
+            continues,
+            faders: BTreeMap::new(),
+        })
         .collect()
 }
 
@@ -195,12 +202,17 @@ pub fn default_banks(name: &str) -> Vec<DefaultBank> {
     match name {
         "hd8" => hd8::default_banks(),
         // The blocks of the loaded preset, in chain order: eight on the first page, the rest and the preset
-        // volume on the second (2026-11-28, issue #7).
+        // volume on the second page of the same bank (2026-11-28, issue #7).
         "mk300" => pages("MK-300"),
         "ampero2" => pages("AMPERO"),
         // One device: its outputs and its inputs are two scenes the arrows page through, not two banks
         // (2026-10-01).
-        "openrig" => vec![DefaultBank { name: "JoVee".into(), live: Some("mixer".into()), faders: BTreeMap::new() }],
+        "openrig" => vec![DefaultBank {
+            name: "JoVee".into(),
+            live: Some("mixer".into()),
+            continues: false,
+            faders: BTreeMap::new(),
+        }],
         _ => Vec::new(),
     }
 }

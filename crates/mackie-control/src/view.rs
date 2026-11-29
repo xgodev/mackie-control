@@ -53,6 +53,7 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
     let bank = profile.bank(facts.bank as i64);
     let shown: Vec<usize> =
         if facts.visible.is_empty() { (0..profile.banks.len()).collect() } else { facts.visible.clone() };
+    let head = profile.head(facts.bank);
     let present: Vec<(u32, &Destination)> = facts
         .faders
         .iter()
@@ -118,7 +119,7 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
         .unwrap_or_default();
     Snapshot {
         banks: shown.iter().filter_map(|&i| profile.banks.get(i)).map(|b| b.name.clone()).collect(),
-        bank: shown.iter().position(|&i| i == facts.bank).unwrap_or(0),
+        bank: shown.iter().position(|&i| i == head).unwrap_or(0),
         scenes,
         scene: facts.scene,
         strips,

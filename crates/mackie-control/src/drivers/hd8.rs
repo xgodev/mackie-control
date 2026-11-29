@@ -321,7 +321,7 @@ pub fn default_banks() -> Vec<DefaultBank> {
         outputs.insert(3 + k, fader(&format!("aux/ch{}/volume", 4 + k), &label, "out", Some(&mute)));
     }
     vec![
-        DefaultBank { name: "HD 8 IN".into(), live: None, faders: inputs },
-        DefaultBank { name: "HD 8 OUT".into(), live: None, faders: outputs },
+        DefaultBank { name: "HD 8 IN".into(), live: None, continues: false, faders: inputs },
+        DefaultBank { name: "HD 8 OUT".into(), live: None, continues: false, faders: outputs },
     ]
 }

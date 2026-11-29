@@ -38,7 +38,7 @@ impl Bridge {
             }
             let muted = self.is_muted(fader);
             self.send(protocol::led(protocol::MUTE + ch, muted));
-            let picked = self.selected.get(&self.bank_index) == Some(&fader);
+            let picked = self.selected_block() == Some(fader);
             self.send(protocol::led(protocol::SOLO + ch, self.soloed == Some(fader) || picked));
             self.send(protocol::led(protocol::REC + ch, self.scene_loaded == Some(fader)));
             // The square button only gets a LED when the profile gave it a job. Banks page with the arrows
@@ -299,8 +299,10 @@ impl Bridge {
         match kind {
             "arrow_right" => self.step_scene(1),
             "arrow_left" => self.step_scene(-1),
-            "bank_right" | "arrow_down" => self.step_bank(1),
-            "bank_left" | "arrow_up" => self.step_bank(-1),
+            "bank_right" => self.step_page(1),
+            "bank_left" => self.step_page(-1),
+            "arrow_down" => self.step_bank(1),
+            "arrow_up" => self.step_bank(-1),
             "mute" => self.mute(channel + 1),
             "solo" => {
                 if !self.select_block(channel + 1) {

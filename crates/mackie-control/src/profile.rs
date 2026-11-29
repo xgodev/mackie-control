@@ -97,6 +97,9 @@ pub struct Bank {
     /// A bank whose faders the driver hands over while the bridge runs, because the gear's channels change
     /// with what is loaded: the value is passed to the driver's live_faders().
     pub live: Option<String>,
+    /// A further page of the bank before it (a pedal's blocks 9 and up): no tab of its own, reached with
+    /// BANK ◀▶ from that bank, skipped by ▲▼ (2026-11-29, issue #7: "temos botoes para passar de pagina").
+    pub continues: bool,
     pub faders: BTreeMap<u32, Destination>,
     pub encoders: BTreeMap<u32, Destination>,
     pub buttons: BTreeMap<String, String>,
@@ -130,6 +133,21 @@ pub struct Profile {
 impl Profile {
     pub fn bank(&self, i: i64) -> &Bank {
         &self.banks[i.rem_euclid(self.banks.len() as i64) as usize]
+    }
+
+    /// The first page of the bank `i` is a page of (itself, on an ordinary bank).
+    pub fn head(&self, mut i: usize) -> usize {
+        while i > 0 && self.banks.get(i).is_some_and(|b| b.continues) {
+            i -= 1;
+        }
+        i
+    }
+
+    /// The pages of the bank `i` belongs to, as indexes, the first page first.
+    pub fn pages(&self, i: usize) -> Vec<usize> {
+        let head = self.head(i);
+        let more = self.banks.iter().skip(head + 1).take_while(|b| b.continues).count();
+        (head..=head + more).collect()
     }
 }
 
@@ -238,6 +256,7 @@ fn bank(m: &Mapping, name: String) -> Result<Bank, String> {
             .unwrap_or_default(),
         default: field(m, "default"),
         live: field(m, "live"),
+        continues: false,
         faders: destinations(mapping(m, "faders"))?,
         encoders: destinations(mapping(m, "encoders"))?,
         buttons: buttons(mapping(m, "buttons")),

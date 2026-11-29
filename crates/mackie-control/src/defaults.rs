@@ -34,6 +34,7 @@ fn banks_of(bank: Bank) -> Result<Vec<Bank>, String> {
         .map(|b| Bank {
             name: if b.name.is_empty() { bank.name.clone() } else { b.name },
             live: b.live,
+            continues: b.continues,
             faders: b.faders,
             ..bank.clone()
         })

@@ -899,9 +899,11 @@ fn s_on_a_block_selects_it_instead_of_soloing() {
     press(&mut b, p::SOLO + 1);
     assert_eq!(b.soloed, None);
     assert_eq!(fake.value("main"), 0.5); // nothing was silenced
+    let out = b.take_out();
+    assert_eq!(led(&out, p::SOLO + 1).last(), Some(&true));
+    assert_eq!(led(&out, p::SOLO).last(), Some(&false)); // the first block lets go
+    press(&mut b, p::SOLO + 1); // again: the knobs stay on it
     assert_eq!(led(&b.take_out(), p::SOLO + 1).last(), Some(&true));
-    press(&mut b, p::SOLO + 1); // again: unselected
-    assert_eq!(led(&b.take_out(), p::SOLO + 1).last(), Some(&false));
 }
 
 #[test]
@@ -909,14 +911,16 @@ fn the_knobs_turn_the_selected_block_even_over_a_global_knob() {
     let (mut b, fake) = block_bridge();
     b.encoder(0, 1);
     b.drain();
-    assert!(approx(fake.value("g1"), 0.2 + STEP)); // nothing selected: the global knob
+    assert!(approx(fake.value("g2"), 0.8 + STEP)); // nothing picked: the first block, not Spotify
+    assert!(approx(fake.value("g1"), 0.2));
+    fake.set("g2", 0.8);
     press(&mut b, p::SOLO + 1);
     b.encoder(0, 2);
     b.encoder(1, -1);
     b.drain();
     assert!(approx(fake.value("g2"), 0.8 + 2.0 * STEP));
     assert!(approx(fake.value("phones"), 0.4 - STEP));
-    assert!(approx(fake.value("g1"), 0.2 + STEP)); // untouched
+    assert!(approx(fake.value("g1"), 0.2)); // untouched
     let knobs: Vec<String> = b.facts().knobs.values().map(|d| d.label.clone()).collect();
     assert_eq!(knobs, ["Gain", "Tone"]);
 }
@@ -943,4 +947,62 @@ fn an_r_command_with_n_gets_the_button_number() {
     press(&mut b, p::REC + 2);
     assert_eq!(fake.get().ran.last().map(|r| r.1.as_str()), Some("scene 3"));
     assert_eq!(b.scene_loaded, Some(3));
+}
+
+// -- pages of one bank -----------------------------------------------------------------------------------
+
+/// A bank of two pages between two ordinary banks.
+fn paged_bridge() -> (Bridge, Lines) {
+    let fake = Fake::new();
+    let (b, lines) = bridge(
+        "banks:
+  - {name: A, faders: {1: {driver: fake, target: g1}}}
+  - {name: PEDAL, faders: {1: {driver: fake, target: g2}}}
+  - {name: PEDAL, faders: {1: {driver: fake, target: phones}}}
+  - {name: C, faders: {1: {driver: fake, target: main}}}",
+        &fake,
+    );
+    let mut profile = b.profile.clone();
+    profile.banks[2].continues = true;
+    let f = fake.clone();
+    let l = lines.clone();
+    let b = Bridge::new(
+        profile,
+        Box::new(move |name| Ok(f.driver(name))),
+        Box::new(move |s| l.lock().unwrap().push(s.to_string())),
+        None,
+    );
+    (b, lines)
+}
+
+#[test]
+fn bank_arrows_turn_the_pages_of_a_bank_and_the_up_down_arrows_skip_them() {
+    let (mut b, _) = paged_bridge();
+    b.select_bank(1);
+    press(&mut b, p::BANK_RIGHT);
+    assert_eq!(b.bank_index, 2); // page 2 of PEDAL
+    press(&mut b, p::BANK_RIGHT);
+    assert_eq!(b.bank_index, 1); // round to page 1
+    press(&mut b, p::BANK_LEFT);
+    assert_eq!(b.bank_index, 2);
+    press(&mut b, p::ARROW_DOWN);
+    assert_eq!(b.bank_index, 3); // C, from page 2
+    press(&mut b, p::ARROW_UP);
+    assert_eq!(b.bank_index, 1); // PEDAL lands on its first page
+    press(&mut b, p::ARROW_UP);
+    assert_eq!(b.bank_index, 0);
+    press(&mut b, p::BANK_RIGHT); // A has one page: BANK moves banks as before
+    assert_eq!(b.bank_index, 1);
+}
+
+#[test]
+fn a_further_page_has_no_tab_of_its_own() {
+    let (mut b, _) = paged_bridge();
+    assert_eq!(b.visible(), [0, 1, 3]);
+    b.select_bank(2);
+    let fake = Fake::new();
+    let mut factory: mackie_control::bridge::Factory = Box::new(move |name| Ok(fake.driver(name)));
+    let shown = mackie_control::view::snapshot(&b.profile, &b.facts(), &mut Default::default(), &mut factory);
+    assert_eq!(shown.banks, ["A", "PEDAL", "C"]);
+    assert_eq!(shown.bank, 1);
 }
