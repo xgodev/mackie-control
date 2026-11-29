@@ -7,7 +7,7 @@ use crate::defaults::expand;
 use crate::editor;
 use crate::profile::load_profile;
 use crate::run::{run as run_bridge, Deps, Panel};
-use crate::view::{snapshot, Drivers, Facts};
+use crate::view::{snapshot_with, Drivers, Facts, SceneNames};
 
 /// Never returns while the windows are up; a bridge that fails ends the process, so launchd restarts it.
 pub fn run(profile_path: &str, port: Option<&str>) -> Result<(), String> {
@@ -35,9 +35,10 @@ pub fn run(profile_path: &str, port: Option<&str>) -> Result<(), String> {
     let reader: mackie_gui::Reader = Box::new(move || {
         let mut drivers = Drivers::new();
         let mut factory = (Deps::real().factory)();
+        let mut names = SceneNames::background(std::sync::Arc::new(|| (Deps::real().factory)()));
         Box::new(move || {
             let now = facts.lock().map(|f| f.clone()).unwrap_or_default();
-            snapshot(&profile, &now, &mut drivers, &mut factory)
+            snapshot_with(&profile, &now, &mut drivers, &mut factory, &mut names)
         })
     });
     let written = load_profile(profile_path)?;

@@ -342,12 +342,6 @@ fn read_until_gone(
                 bridge.apply(command);
             }
         }
-        // Taken even with no GUI, or they would pile up for the life of the bridge.
-        for change in bridge.take_changes() {
-            if let Some(panel) = &deps.panel {
-                drop(panel.changes.send(change));
-            }
-        }
         if let Some(off) = absent.lock().unwrap().take() {
             bridge.set_absent(off);
         }
@@ -364,6 +358,14 @@ fn read_until_gone(
             send_all(out, bridge);
             if let Some(panel) = &deps.panel {
                 *panel.facts.lock().unwrap() = bridge.facts();
+            }
+            // Sent only once the facts above are out: a change makes the panel read again, and sent before
+            // them the read showed the bank it had just left, until the next read half a second later.
+            // Taken even with no GUI, or they would pile up for the life of the bridge.
+            for change in bridge.take_changes() {
+                if let Some(panel) = &deps.panel {
+                    drop(panel.changes.send(change));
+                }
             }
         }
         if since >= deps.watch {

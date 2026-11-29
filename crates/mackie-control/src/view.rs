@@ -9,6 +9,7 @@
 //! - [`Change`]: what the surface just did, for the HUD; and [`Command`]: what the panel asks the bridge.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 use crate::bridge::Factory;
 use crate::describe::most_common;
@@ -48,8 +49,69 @@ fn read(dest: &Destination, drivers: &mut Drivers, factory: &mut Factory) -> Opt
     Some(((raw - low) / (high - low)).clamp(0.0, 1.0))
 }
 
+/// Builds a factory of its own, for a thread that must not share the reader's drivers.
+pub type FactoryMaker = Arc<dyn Fn() -> Factory + Send + Sync>;
+
+/// The scene names of each device. A pedal takes seconds to list them (MK-300: 160 slot reads, 9 s measured
+/// 2026-11-29), and while the panel waited on that the tab clicked did not light and nothing on screen moved.
+/// In the background, they are read on a thread of their own, with a driver of its own, and the panel shows
+/// none until they are in.
+pub struct SceneNames {
+    background: Option<FactoryMaker>,
+    /// Per driver: Some(names) once read, None while a thread reads them. A failed read leaves no entry,
+    /// so the next snapshot tries again.
+    got: Arc<Mutex<HashMap<String, Option<Vec<String>>>>>,
+}
+
+impl Default for SceneNames {
+    /// Read in place: the snapshot waits for them.
+    fn default() -> Self {
+        SceneNames { background: None, got: Arc::default() }
+    }
+}
+
+impl SceneNames {
+    pub fn background(make: FactoryMaker) -> Self {
+        SceneNames { background: Some(make), got: Arc::default() }
+    }
+
+    fn of(&mut self, name: &str, drivers: &mut Drivers, factory: &mut Factory) -> Vec<String> {
+        let Some(make) = &self.background else {
+            return driver(name, drivers, factory).and_then(|d| d.scenes().ok()).unwrap_or_default();
+        };
+        let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
+        match got.get(name) {
+            Some(Some(names)) => return names.clone(),
+            Some(None) => return Vec::new(),
+            None => {}
+        }
+        got.insert(name.to_string(), None);
+        let (make, slot, name) = (make.clone(), self.got.clone(), name.to_string());
+        std::thread::spawn(move || {
+            let read = make()(&name).ok().and_then(|mut d| d.scenes().ok());
+            let mut got = slot.lock().unwrap_or_else(|e| e.into_inner());
+            match read {
+                Some(names) => got.insert(name, Some(names)),
+                None => got.remove(&name),
+            };
+        });
+        Vec::new()
+    }
+}
+
 /// The facts plus every value the panel shows. Asks the gear, so it runs off the MIDI thread.
 pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory: &mut Factory) -> Snapshot {
+    snapshot_with(profile, facts, drivers, factory, &mut SceneNames::default())
+}
+
+/// [`snapshot`], with the scene names from `names`.
+pub fn snapshot_with(
+    profile: &Profile,
+    facts: &Facts,
+    drivers: &mut Drivers,
+    factory: &mut Factory,
+    names: &mut SceneNames,
+) -> Snapshot {
     let bank = profile.bank(facts.bank as i64);
     let shown: Vec<usize> =
         if facts.visible.is_empty() { (0..profile.banks.len()).collect() } else { facts.visible.clone() };
@@ -101,7 +163,7 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
     });
     let device = bank.driver.clone().or_else(|| most_common(facts.faders.values().map(|d| d.driver.as_str())));
     let scenes = if bank.scenes.is_empty() {
-        device.as_ref().and_then(|name| driver(name, drivers, factory)?.scenes().ok()).unwrap_or_default()
+        device.as_ref().map(|name| names.of(name, drivers, factory)).unwrap_or_default()
     } else {
         bank.scenes.clone()
     };

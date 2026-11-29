@@ -232,3 +232,28 @@ fn a_fader_whose_target_the_device_does_not_have_now_is_not_shown() {
     let shown: Vec<u32> = s.strips.iter().map(|st| st.fader).collect();
     assert_eq!(shown, [1, 5, 6]);
 }
+
+#[test]
+fn scene_names_read_in_the_background_do_not_hold_up_the_snapshot() {
+    use mackie_control::view::{snapshot_with, SceneNames};
+    use std::sync::Arc;
+    let fake = Fake::new();
+    let (b, _) = bridge(SCENES_PROFILE, &fake);
+    let profile = parse_str(SCENES_PROFILE).unwrap();
+    let maker = fake.clone();
+    let mut names = SceneNames::background(Arc::new(move || factory(&maker)));
+    let mut drivers = HashMap::new();
+    let mut f = factory(&fake);
+    let first = snapshot_with(&profile, &b.facts(), &mut drivers, &mut f, &mut names);
+    assert!(first.scenes.is_empty());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let s = snapshot_with(&profile, &b.facts(), &mut drivers, &mut f, &mut names);
+        if !s.scenes.is_empty() {
+            assert_eq!(s.scenes, ["ONE", "TWO"]);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the names never came in");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
