@@ -118,10 +118,12 @@ pub fn run(link: Link) -> Result<(), String> {
                 }
             }
             if let Some(last) = link.changes.try_iter().last() {
-                show_hud(&hud, &HudText::of(&last));
-                *hud_since.borrow_mut() = Some(Instant::now());
+                // The open panel already shows the change: the HUD is for when it is closed.
                 if open.load(Ordering::Relaxed) {
                     let _ = refresh.send(());
+                } else {
+                    show_hud(&hud, &HudText::of(&last));
+                    *hud_since.borrow_mut() = Some(Instant::now());
                 }
             }
             fade_hud(&hud, &hud_since);
