@@ -132,3 +132,57 @@ impl Draft {
         self.transport.iter_mut().find(|k| k.kind == kind)
     }
 }
+
+/// The players the transport keys can drive, as the editor lists them; "" is none at all.
+/// An app's name is what AppleScript calls it; "media" is the media keys, whatever player macOS has.
+pub const PLAYERS: [(&str, &str); 4] =
+    [("", "None"), ("Spotify", "Spotify"), ("Music", "Apple Music"), ("media", "Any player")];
+
+impl Draft {
+    /// Which of PLAYERS the transport drives now; None when it is set by hand to something else.
+    pub fn player(&self) -> Option<usize> {
+        let bound: Vec<&Key> = self.transport.iter().filter(|k| !k.driver.is_empty()).collect();
+        let name = match bound.first() {
+            None => "",
+            Some(k) if k.driver == "media" => "media",
+            Some(k) if k.driver == "app" => k.target.as_str(),
+            Some(_) => return None,
+        };
+        let same = bound.iter().all(|k| k.driver == bound[0].driver && k.target == bound[0].target);
+        PLAYERS.iter().position(|(p, _)| *p == name).filter(|_| same)
+    }
+
+    /// Points every transport key at one of PLAYERS, and a knob on a player's volume at the new one
+    /// (or nowhere, for none or the media keys, which have no volume).
+    pub fn set_player(&mut self, i: usize) {
+        let Some((name, _)) = PLAYERS.get(i) else { return };
+        for k in &mut self.transport {
+            let command = match (*name, k.kind.as_str()) {
+                ("", _) | (_, "record") | ("media", "stop") => None,
+                (_, "play") => Some("playpause"),
+                (_, "stop") => Some("pause"),
+                (_, "forward") => Some("next track"),
+                (_, "rewind") => Some("previous track"),
+                _ => None,
+            };
+            *k = match command {
+                Some(c) if *name == "media" => {
+                    Key { kind: k.kind.clone(), driver: "media".into(), target: String::new(), command: c.into() }
+                }
+                Some(c) => {
+                    Key { kind: k.kind.clone(), driver: "app".into(), target: name.to_string(), command: c.into() }
+                }
+                None => Key { kind: k.kind.clone(), ..Key::default() },
+            };
+        }
+        let app = !name.is_empty() && *name != "media";
+        for s in self.knobs.iter_mut().filter(|s| s.driver == "app" && PLAYERS.iter().any(|(p, _)| *p == s.target)) {
+            if app {
+                s.target = name.to_string();
+                s.label = PLAYERS[i].1.to_string();
+            } else {
+                *s = Slot::default();
+            }
+        }
+    }
+}

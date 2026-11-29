@@ -6,8 +6,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mackie_ui_editor::{Editor, KeyRow, SlotTab};
-use mackie_view::draft::{Draft, Field, Slot};
+use mackie_ui_editor::{Editor, SlotTab};
+use mackie_view::draft::{Draft, Field, Slot, PLAYERS};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -91,18 +91,8 @@ fn fill(editor: &Editor, st: &State) {
     editor.set_target(s.target.as_str().into());
     editor.set_mute(s.mute.as_str().into());
     editor.set_output(s.group != "in");
-    let keys: Vec<KeyRow> = st
-        .draft
-        .transport
-        .iter()
-        .map(|k| KeyRow {
-            kind: k.kind.as_str().into(),
-            driver: st.driver_index(&k.driver),
-            target: k.target.as_str().into(),
-            command: k.command.as_str().into(),
-        })
-        .collect();
-    editor.set_keys(ModelRc::new(VecModel::from(keys)));
+    editor.set_players(strings(PLAYERS.iter().map(|(_, title)| title.to_string())));
+    editor.set_player(st.draft.player().map(|i| i as i32).unwrap_or(-1));
     editor.set_dirty(st.draft != st.saved);
     editor.set_problem(SharedString::new());
 }
@@ -204,22 +194,9 @@ pub fn editor(link: EditLink) -> Result<(Editor, impl Fn(&Editor)), String> {
         }
         fill(&ed, st);
     });
-    on!(on_pick_key_driver, |st, ed, row: i32, i: i32| {
-        let name = st.draft.drivers.get(i as usize).cloned().unwrap_or_default();
-        if let Some(k) = st.draft.transport.get_mut(row as usize) {
-            k.driver = name;
-        }
+    on!(on_pick_player, |st, ed, i: i32| {
+        st.draft.set_player(i.max(0) as usize);
         fill(&ed, st);
-    });
-    on!(on_set_key, |st, ed, row: i32, field: SharedString, value: SharedString| {
-        if let Some(k) = st.draft.transport.get_mut(row as usize) {
-            match field.as_str() {
-                "target" => k.target = value.to_string(),
-                "command" => k.command = value.to_string(),
-                _ => {}
-            }
-        }
-        ed.set_dirty(st.draft != st.saved);
     });
     on!(on_revert, |st, ed| {
         st.draft = st.saved.clone();

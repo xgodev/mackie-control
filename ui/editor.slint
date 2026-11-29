@@ -9,13 +9,6 @@ export struct SlotTab {
     used: bool,
 }
 
-export struct KeyRow {
-    kind: string,
-    driver: int,
-    target: string,
-    command: string,
-}
-
 component SideItem inherits Rectangle {
     in property <string> text;
     in property <bool> current;
@@ -128,7 +121,9 @@ export component Editor inherits Window {
     in-out property <string> target;
     in-out property <string> mute;
     in property <bool> output: true;
-    in property <[KeyRow]> keys;
+    in property <[string]> players;
+    // -1 when the keys were set by hand to something not in players.
+    in property <int> player: -1;
     in property <bool> dirty;
     in property <string> problem;
     callback pick-bank(int);
@@ -141,8 +136,7 @@ export component Editor inherits Window {
     callback set-field(string, string);
     callback pick-driver(int);
     callback clear-slot();
-    callback pick-key-driver(int, int);
-    callback set-key(int, string, string);
+    callback pick-player(int);
     callback revert();
     callback save();
     callback dismiss();
@@ -376,45 +370,17 @@ export component Editor inherits Window {
                     vertical-alignment: center;
                     accessible-role: none;
                 }
-                if root.section == "transport": GridLayout {
-                    spacing-horizontal: 16px;
-                    spacing-vertical: 10px;
-                    Row {
-                        Caption { text: ""; }
-                        Caption { text: "DEVICE"; }
-                        Caption { text: "CONTROLS"; }
-                        Caption { text: "COMMAND"; }
-                    }
-                    for k[i] in root.keys: Row {
-                        Text {
-                            text: k.kind.to-uppercase();
-                            font-size: 16px;
-                            font-weight: 600;
-                            letter-spacing: 1.6px;
-                            color: Neon.ink-2;
-                            vertical-alignment: center;
-                            min-width: 100px;
-                            accessible-role: none;
-                        }
-                        Choice {
-                            label: k.kind + " device";
-                            empty: "Nothing";
-                            items: root.drivers;
-                            current: k.driver;
-                            picked(d) => { root.pick-key-driver(i, d); }
-                        }
-                        Field {
-                            label: k.kind + " controls";
-                            mono: true;
-                            text: k.target;
-                            edited(t) => { root.set-key(i, "target", t); }
-                        }
-                        Field {
-                            label: k.kind + " command";
-                            mono: true;
-                            text: k.command;
-                            edited(t) => { root.set-key(i, "command", t); }
-                        }
+                if root.section == "transport": VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Caption { text: "PLAYER"; }
+                    Choice {
+                        label: "Player";
+                        empty: "Set by hand";
+                        items: root.players;
+                        current: root.player;
+                        width: 320px;
+                        picked(i) => { root.pick-player(i); }
                     }
                 }
             }
