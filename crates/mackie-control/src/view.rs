@@ -28,6 +28,8 @@ pub struct Facts {
     pub scene: Option<usize>,
     /// The banks on show, as profile indexes: a device that is off has no tab. Empty: all of them.
     pub visible: Vec<usize>,
+    /// The parameters of the pedal block S selected: while there are any, they are the knobs.
+    pub knobs: BTreeMap<u32, Destination>,
 }
 
 pub type Drivers = HashMap<String, Box<dyn Driver>>;
@@ -67,6 +69,9 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
         .collect();
     let mut encoders = bank.encoders.clone();
     encoders.extend(profile.globals.encoders.clone());
+    if !facts.knobs.is_empty() {
+        encoders = facts.knobs.clone();
+    }
     let knobs = encoders
         .iter()
         .map(|(&n, dest)| Strip {

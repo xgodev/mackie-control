@@ -290,6 +290,7 @@ impl Driver for OpenRig {
                     label: text(s, "name").into(),
                     group: group.into(),
                     mute: Some(format!("mute:{id}")),
+                    knobs: Vec::new(),
                 };
                 (n, fader)
             })

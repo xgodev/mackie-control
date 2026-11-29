@@ -42,6 +42,8 @@ impl Bridge {
             nudges: Vec::new(),
             changes: Vec::new(),
             live: HashMap::new(),
+            live_knobs: HashMap::new(),
+            selected: HashMap::new(),
             live_due: true,
             live_at: 0.0,
             flash: None,
@@ -126,12 +128,20 @@ impl Bridge {
         let i = self.bank_index;
         let base = self.base().clone();
         let (Some(which), Some(name)) = (base.live.as_deref(), base.driver.as_deref()) else { return };
+        let mut knobs: BTreeMap<u32, Vec<Destination>> = BTreeMap::new();
         let faders: BTreeMap<u32, Destination> = match self.driver(name).and_then(|d| d.live_faders(which)) {
             Ok(raw) => raw
                 .into_iter()
                 .filter(|(n, _)| (1..=8).contains(n))
                 .map(|(n, f)| {
                     let label = if f.label.is_empty() { f.target.clone() } else { f.label };
+                    if !f.knobs.is_empty() {
+                        let turned = f.knobs.into_iter().map(|k| Destination {
+                            label: k.label,
+                            ..Destination::new(name, Some(&k.target))
+                        });
+                        knobs.insert(n, turned.collect());
+                    }
                     let dest =
                         Destination { label, group: f.group, mute: f.mute, ..Destination::new(name, Some(&f.target)) };
                     (n, dest)
@@ -144,7 +154,15 @@ impl Bridge {
                 BTreeMap::new()
             }
         };
+        if self.selected.get(&i).is_some_and(|n| !knobs.contains_key(n)) {
+            self.selected.remove(&i); // the selected block is gone
+        }
+        let same_knobs = self.live_knobs.get(&i).map_or(knobs.is_empty(), |k| *k == knobs);
+        self.live_knobs.insert(i, knobs);
         if self.live.get(&i) == Some(&faders) {
+            if !same_knobs && i == self.bank_index {
+                self.push_state();
+            }
             return;
         }
         let shown: Vec<String> = faders.iter().map(|(n, d)| format!("{n} {}", d.label)).collect();
@@ -155,6 +173,44 @@ impl Bridge {
         if i == self.bank_index {
             self.push_state();
         }
+    }
+
+    /// The knobs of the block S selected in this bank, if it selected one.
+    pub fn selected_knobs(&self) -> Option<&Vec<Destination>> {
+        let n = self.selected.get(&self.bank_index)?;
+        self.live_knobs.get(&self.bank_index)?.get(n)
+    }
+
+    /// What knob `n` turns: the selected block's parameter when a block is selected -- it wins over a
+    /// global knob, or the knob would keep turning Spotify while João edits a pedal (2026-11-28) -- else the
+    /// global knob, else the bank's.
+    pub fn knob(&self, n: u32) -> Option<Destination> {
+        if let Some(knobs) = self.selected_knobs() {
+            return knobs.get(n as usize - 1).cloned();
+        }
+        self.profile.globals.encoders.get(&n).or_else(|| self.base().encoders.get(&n)).cloned()
+    }
+
+    /// S on a live fader that carries knobs (a pedal block) selects it for the knobs; S again lets go.
+    /// True when it did, so S does not solo it as well.
+    pub(super) fn select_block(&mut self, fader: u32) -> bool {
+        let i = self.bank_index;
+        let Some(knobs) = self.live_knobs.get(&i).and_then(|k| k.get(&fader)) else { return false };
+        let shown: Vec<&str> = knobs.iter().map(|d| d.label.as_str()).collect();
+        let shown = shown.join(", ");
+        let label = self.faders().get(&fader).map(|d| d.label.clone()).unwrap_or_default();
+        let on = self.selected.get(&i) != Some(&fader);
+        if on {
+            self.selected.insert(i, fader);
+            self.log(&format!("  -> knobs on {label}: {shown}"));
+        } else {
+            self.selected.remove(&i);
+            self.log(&format!("  -> knobs off {label}"));
+        }
+        let place = format!("{} · SELECT {fader}", self.base().name);
+        self.changes.push(Change { place, label, reading: Reading::On(on) });
+        self.push_state();
+        true
     }
 
     /// A global fader wins over the bank's: it is the one that is always there, whichever bank is selected.

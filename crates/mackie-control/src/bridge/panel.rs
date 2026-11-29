@@ -24,6 +24,10 @@ impl Bridge {
             zeroed: self.value_before.keys().cloned().collect(),
             scene: self.scene_index(),
             visible: self.visible(),
+            knobs: self
+                .selected_knobs()
+                .map(|k| k.iter().cloned().zip(1..).map(|(d, n)| (n, d)).collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -43,7 +47,11 @@ impl Bridge {
                 self.write(&dest, value);
             }
             Command::Mute(n) => self.mute(n),
-            Command::Solo(n) => self.solo(n),
+            Command::Solo(n) => {
+                if !self.select_block(n) {
+                    self.solo(n)
+                }
+            }
             Command::Scene(i) => {
                 self.load_scene_at(i);
             }
@@ -54,8 +62,7 @@ impl Bridge {
                 }
             }
             Command::Knob(n, value) => {
-                let dest = self.profile.globals.encoders.get(&n).or_else(|| self.base().encoders.get(&n)).cloned();
-                if let Some(dest) = dest {
+                if let Some(dest) = self.knob(n) {
                     self.write(&dest, value);
                 }
             }

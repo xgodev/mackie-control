@@ -425,6 +425,53 @@ struct Pedal {
     names: Vec<String>,
     name_reads: u32,
     current: usize,
+    /// The MK-300's 448-byte edit buffer, or the Ampero's patch image.
+    raw: Vec<u8>,
+    image_reads: u32,
+    /// The Ampero scene on now, 0-based.
+    scene: usize,
+    /// Every Ampero (slot, param, value) and (scene, powers) sent.
+    params: Vec<(usize, usize, f32)>,
+    powers: Vec<(usize, Vec<u8>)>,
+    scenes_set: Vec<usize>,
+}
+
+/// An MK-300 preset: chain AMP, DLY, then the other nine blocks; DLY off; AMP Gain 57, Level 63; DLY
+/// Time 500; volume `vol`.
+fn mk300_preset(vol: u16) -> Vec<u8> {
+    use mvave_mk300::mk300::{enabled_offset, knob_offset, OFF_CHAIN, OFF_VOL, SIZE};
+    let mut raw = vec![0u8; SIZE];
+    raw[OFF_VOL..OFF_VOL + 2].copy_from_slice(&vol.to_le_bytes());
+    let chain = [4u8, 8, 0, 1, 2, 3, 5, 6, 7, 9, 10];
+    raw[OFF_CHAIN..OFF_CHAIN + 11].copy_from_slice(&chain);
+    for b in 0..11 {
+        raw[enabled_offset(b)] = u8::from(b != 8);
+    }
+    for (b, k, v) in [(4, 0, 57i16), (4, 1, 63), (8, 0, 500)] {
+        raw[knob_offset(b, k)..knob_offset(b, k) + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    raw
+}
+
+/// An Ampero patch: Comprosso (code 0) in slot 0, Analog Delay M in slot 3 shown first; the delay off in
+/// scene 1; Comprosso Output 80, delay Time 500, Level 50.
+fn ampero_patch() -> Vec<u8> {
+    let mut raw = vec![0u8; hotone_ampero2::patch::IMAGE_LEN];
+    raw[176..188].copy_from_slice(&[3, 1, 2, 0, 4, 5, 6, 7, 8, 9, 10, 11]);
+    for s in 0..12 {
+        let code: u32 = match s {
+            0 => 0,
+            3 => 184_549_402,
+            _ => u32::MAX,
+        };
+        raw[200 + 4 * s..204 + 4 * s].copy_from_slice(&code.to_le_bytes());
+    }
+    raw[6256] = 1; // slot 0 on in scene 1, slot 3 off
+    for (s, i, v) in [(0usize, 1usize, 80f32), (3, 1, 500.0), (3, 3, 50.0)] {
+        let at = 256 + 100 * s + 4 * i;
+        raw[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    raw
 }
 
 #[derive(Clone)]
@@ -445,11 +492,24 @@ impl FakePedal {
 }
 
 impl Mk300Client for FakePedal {
-    fn volume(&mut self) -> Result<f64, String> {
-        Ok(f64::from(self.get().vol.unwrap_or(0)))
+    fn preset(&mut self) -> Result<Vec<u8>, String> {
+        let mut p = self.get();
+        p.image_reads += 1;
+        if p.raw.is_empty() {
+            p.raw = mk300_preset(p.vol.unwrap_or(0));
+        }
+        Ok(p.raw.clone())
     }
-    fn set_volume(&mut self, v: u16) -> Result<(), String> {
-        self.get().vol = Some(v);
+    fn set_u8(&mut self, offset: usize, v: u8) -> Result<(), String> {
+        self.get().raw[offset] = v;
+        Ok(())
+    }
+    fn set_u16(&mut self, offset: usize, v: i64) -> Result<(), String> {
+        let mut p = self.get();
+        if offset == mvave_mk300::mk300::OFF_VOL {
+            p.vol = Some(v as u16);
+        }
+        p.raw[offset..offset + 2].copy_from_slice(&(v as i16).to_le_bytes());
         Ok(())
     }
     fn preset_names(&mut self) -> Result<Vec<String>, String> {
@@ -480,6 +540,31 @@ impl AmperoClient for FakePedal {
     }
     fn current(&mut self) -> Result<usize, String> {
         Ok(self.get().current)
+    }
+    fn patch(&mut self, _index: usize) -> Result<Vec<u8>, String> {
+        let mut p = self.get();
+        p.image_reads += 1;
+        if p.raw.is_empty() {
+            p.raw = ampero_patch();
+        }
+        Ok(p.raw.clone())
+    }
+    fn scene(&mut self) -> Result<usize, String> {
+        Ok(self.get().scene)
+    }
+    fn set_scene(&mut self, scene: usize) -> Result<(), String> {
+        let mut p = self.get();
+        p.scene = scene;
+        p.scenes_set.push(scene);
+        Ok(())
+    }
+    fn set_param(&mut self, slot: usize, index: usize, value: f32) -> Result<(), String> {
+        self.get().params.push((slot, index, value));
+        Ok(())
+    }
+    fn set_powers(&mut self, scene: usize, powers: &[u8]) -> Result<(), String> {
+        self.get().powers.push((scene, powers.to_vec()));
+        Ok(())
     }
 }
 
@@ -564,7 +649,136 @@ fn mk300_says_which_preset_is_loaded() {
     assert_eq!(mk300(&fake).current_scene().unwrap(), Some(2));
 }
 
+#[test]
+fn mk300_blocks_are_faders_in_signal_order_over_two_pages() {
+    let fake = mk300_fake();
+    let mut d = mk300(&fake);
+    let first = d.live_faders("blocks 1").unwrap();
+    assert_eq!(first.len(), 8);
+    assert_eq!(first[&1].label, "1J120_CL"); // AMP model 0
+    assert_eq!(first[&1].target, "knob:4:1"); // its Level knob
+    assert_eq!(first[&1].mute.as_deref(), Some("power:4"));
+    let knobs: Vec<&str> = first[&1].knobs.iter().map(|k| k.label.as_str()).collect();
+    assert_eq!(knobs[..2], ["Gain", "Level"]);
+    assert_eq!(first[&2].label, "Clean"); // DLY model 0, second in the chain
+    assert_eq!(first[&2].target, "knob:8:2"); // no Level: its Mix
+    let second = d.live_faders("blocks 2").unwrap();
+    let labels: Vec<(u32, &str)> = second.iter().map(|(n, f)| (*n, f.label.as_str())).collect();
+    assert_eq!(labels, [(1, "Chorus"), (2, "Room"), (3, "VOL"), (8, "PRESET VOL")]);
+    assert_eq!(second[&8].target, "volume");
+}
+
+#[test]
+fn mk300_block_mute_is_its_power_and_the_knob_level_is_0_to_100() {
+    let fake = mk300_fake();
+    let mut d = mk300(&fake);
+    assert_eq!(d.read("power:8").unwrap(), Some(1.0)); // DLY is off
+    assert!(!d.toggle("power:8").unwrap()); // on now: not muted
+    assert_eq!(fake.get().raw[mvave_mk300::mk300::enabled_offset(8)], 1);
+    assert!(approx(d.read("knob:4:1").unwrap().unwrap(), 0.63));
+    d.write("knob:4:1", 0.5).unwrap();
+    assert_eq!(fake.get().raw[mvave_mk300::mk300::knob_offset(4, 1)], 50);
+}
+
+#[test]
+fn mk300_knobs_move_one_raw_unit_per_detent() {
+    // Nobody has measured the knob ranges (a delay Time is in ms): one unit per detent is always safe.
+    let fake = mk300_fake();
+    let mut d = mk300(&fake);
+    assert_eq!(d.nudge("knob:8:0", 3).unwrap().as_deref(), Some("Time 503"));
+    assert_eq!(d.nudge("knob:4:0", -2).unwrap().as_deref(), Some("Gain 55"));
+    let at = mvave_mk300::mk300::knob_offset(8, 0);
+    let raw = fake.get().raw.clone();
+    assert_eq!(i16::from_le_bytes([raw[at], raw[at + 1]]), 503);
+    assert_eq!(d.nudge("volume", 1).unwrap(), None);
+}
+
+#[test]
+fn mk300_reads_the_edit_buffer_at_most_once_a_second() {
+    let fake = mk300_fake();
+    let mut d = mk300(&fake);
+    d.live_faders("blocks 1").unwrap();
+    d.read("knob:4:1").unwrap();
+    d.read("power:4").unwrap();
+    assert_eq!(fake.get().image_reads, 1);
+}
+
 // -- Ampero II -------------------------------------------------------------------------------------------
+
+#[test]
+fn ampero_blocks_are_faders_in_screen_order() {
+    let fake = ampero_fake();
+    let mut d = ampero(&fake);
+    let first = d.live_faders("blocks 1").unwrap();
+    let labels: Vec<(u32, &str, &str)> =
+        first.iter().map(|(n, f)| (*n, f.label.as_str(), f.target.as_str())).collect();
+    // The delay is in slot 3 but shows first; empty slots are left out; the fader is Level, else Output.
+    assert_eq!(labels, [(1, "Analog Delay M", "slot:3:3"), (2, "Comprosso", "slot:0:1")]);
+    assert_eq!(first[&1].mute.as_deref(), Some("power:3"));
+    let knobs: Vec<&str> = first[&1].knobs.iter().map(|k| k.label.as_str()).collect();
+    assert_eq!(knobs, ["Mix", "Time", "Feedback", "Level", "Sync", "Trail"]);
+    let second = d.live_faders("blocks 2").unwrap();
+    assert_eq!(second.keys().copied().collect::<Vec<_>>(), [8]);
+    assert_eq!(second[&8].label, "PATCH VOL");
+}
+
+#[test]
+fn ampero_params_are_display_units_over_the_catalog_range() {
+    let fake = ampero_fake();
+    let mut d = ampero(&fake);
+    assert!(approx(d.read("slot:3:1").unwrap().unwrap(), (500.0 - 20.0) / (4000.0 - 20.0)));
+    d.write("slot:3:3", 0.25).unwrap();
+    assert_eq!(fake.get().params, [(3, 3, 25.0)]);
+    assert!(approx(d.read("slot:3:3").unwrap().unwrap(), 0.25)); // the cache follows the write
+}
+
+#[test]
+fn ampero_block_mute_flips_one_slot_of_scene_1() {
+    let fake = ampero_fake();
+    let mut d = ampero(&fake);
+    assert_eq!(d.read("power:3").unwrap(), Some(1.0)); // off
+    assert!(!d.toggle("power:3").unwrap()); // on now
+    let mut want = vec![0u8; 12];
+    want[0] = 1;
+    want[3] = 1;
+    assert_eq!(fake.get().powers, [(0, want)]);
+    assert_eq!(d.read("power:3").unwrap(), Some(0.0));
+    assert!(d.toggle("power:5").is_err()); // an empty slot
+}
+
+#[test]
+fn ampero_refuses_every_edit_off_scene_1() {
+    // Firmware V1.7.0 halts on an edit in scenes 2-5 (pedal-drivers SCENE1_ONLY).
+    let fake = ampero_fake();
+    let mut d = ampero(&fake);
+    d.live_faders("blocks 1").unwrap();
+    fake.get().scene = 2; // picked on the pedal a moment ago
+    assert!(d.write("slot:3:3", 0.5).unwrap_err().0.contains("scene 1"));
+    assert!(d.toggle("power:3").is_err());
+    assert!(d.write("volume", 0.5).is_err());
+    assert!(d.nudge("slot:3:4", 1).is_err());
+    let p = fake.get();
+    assert!(p.params.is_empty() && p.powers.is_empty() && p.vol.is_none());
+}
+
+#[test]
+fn ampero_r_buttons_are_the_patch_scenes() {
+    assert_eq!(drivers::buttons("ampero2"), [("rec", "scene {n}")]);
+    let fake = ampero_fake();
+    let mut d = ampero(&fake);
+    d.command("", "scene 3").unwrap();
+    assert_eq!(fake.get().scenes_set, [2]);
+    assert!(d.command("", "scene 6").is_err());
+}
+
+#[test]
+fn ampero_a_switch_moves_one_step_per_detent() {
+    let fake = ampero_fake();
+    let mut d = ampero(&fake);
+    assert_eq!(d.nudge("slot:3:4", 1).unwrap().as_deref(), Some("Sync 1"));
+    assert_eq!(d.nudge("slot:3:4", 5).unwrap().as_deref(), Some("Sync 1")); // held at its max
+    assert_eq!(d.nudge("slot:3:1", 1).unwrap(), None); // continuous: the bridge's STEP
+}
 
 #[test]
 fn ampero_volume_is_write_only_so_read_is_none_until_written() {
@@ -607,7 +821,8 @@ fn ampero_says_which_patch_is_loaded() {
 fn both_pedals_are_known_and_ship_a_bank() {
     for name in ["mk300", "ampero2"] {
         assert!(drivers::KNOWN.contains(&name));
-        assert!(!drivers::default_banks(name).is_empty());
+        let pages: Vec<Option<String>> = drivers::default_banks(name).into_iter().map(|b| b.live).collect();
+        assert_eq!(pages, [Some("blocks 1".into()), Some("blocks 2".into())]);
     }
 }
 
@@ -707,7 +922,7 @@ impl Mcp for FakeMcp {
 }
 
 fn live(target: &str, label: &str, group: &str) -> LiveFader {
-    LiveFader { target: target.into(), label: label.into(), group: group.into(), mute: Some(format!("mute:{target}")) }
+    LiveFader { target: target.into(), label: label.into(), group: group.into(), mute: Some(format!("mute:{target}")), knobs: Vec::new() }
 }
 
 #[test]

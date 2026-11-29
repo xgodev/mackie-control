@@ -38,7 +38,8 @@ impl Bridge {
             }
             let muted = self.is_muted(fader);
             self.send(protocol::led(protocol::MUTE + ch, muted));
-            self.send(protocol::led(protocol::SOLO + ch, self.soloed == Some(fader)));
+            let picked = self.selected.get(&self.bank_index) == Some(&fader);
+            self.send(protocol::led(protocol::SOLO + ch, self.soloed == Some(fader) || picked));
             self.send(protocol::led(protocol::REC + ch, self.scene_loaded == Some(fader)));
             // The square button only gets a LED when the profile gave it a job. Banks page with the arrows
             // and there can be any number of them, so eight lamps cannot stand for "the active bank".
@@ -107,10 +108,7 @@ impl Bridge {
     /// tenth of a second -- 117 ms to Spotify through AppleScript, measured 2026-09-22 -- so the drain
     /// applies the sum, once.
     pub fn encoder(&mut self, channel: u8, delta: i32) {
-        let n = u32::from(channel) + 1;
-        let Some(dest) = self.profile.globals.encoders.get(&n).or_else(|| self.base().encoders.get(&n)).cloned() else {
-            return;
-        };
+        let Some(dest) = self.knob(u32::from(channel) + 1) else { return };
         match self.nudges.iter_mut().find(|(d, _, _)| *d == dest) {
             Some(n) => n.2 += delta,
             None => self.nudges.push((dest, channel, delta)),
@@ -118,6 +116,19 @@ impl Bridge {
     }
 
     pub(super) fn apply_nudge(&mut self, dest: &Destination, channel: u8, delta: i32) {
+        let place = format!("KNOB {}", channel + 1);
+        match self.driver(&dest.driver).and_then(|d| d.nudge(dest.target(), delta)) {
+            Ok(None) => {}
+            Ok(Some(shown)) => {
+                self.log(&format!("  .. {shown}"));
+                self.changes.push(Change { place, label: shown, reading: Reading::Picked });
+                return;
+            }
+            Err(e) => {
+                self.log(&format!("  !! {}: {e}", dest.label));
+                return;
+            }
+        }
         let Some(current) = self.read(dest) else {
             self.log(&format!("  !! {}: cannot be read, so it cannot be nudged", dest.label));
             return;
@@ -125,7 +136,6 @@ impl Bridge {
         let new = (current + f64::from(delta) * STEP).clamp(0.0, 1.0);
         if self.write(dest, new) {
             self.log(&format!("  .. {} {new:.2}", dest.label));
-            let place = format!("KNOB {}", channel + 1);
             self.changes.push(Change { place, label: dest.label.clone(), reading: Reading::Level(new) });
         }
     }
@@ -292,7 +302,11 @@ impl Bridge {
             "bank_right" | "arrow_down" => self.step_bank(1),
             "bank_left" | "arrow_up" => self.step_bank(-1),
             "mute" => self.mute(channel + 1),
-            "solo" => self.solo(channel + 1),
+            "solo" => {
+                if !self.select_block(channel + 1) {
+                    self.solo(channel + 1)
+                }
+            }
             "rec"
                 if actions.get("rec").map(String::as_str) == Some("scene")
                     || (!actions.contains_key("rec")
@@ -303,18 +317,32 @@ impl Bridge {
             "select" if actions.get("select").map(String::as_str) == Some("bank") => self.select_bank(channel as usize),
             _ => {
                 let bound = self.profile.globals.transport(kind).or_else(|| self.base().transport(kind)).cloned();
-                if let Some(cmd) = bound.or_else(|| self.default_button(kind)) {
-                    self.run_command(&cmd, kind);
+                if let Some(mut cmd) = bound.or_else(|| self.default_button(kind)) {
+                    // A per-button command ("scene {n}") names the button it came from, 1-based.
+                    let numbered = cmd.command.contains("{n}");
+                    cmd.command = cmd.command.replace("{n}", &(channel + 1).to_string());
+                    if self.run_command(&cmd, kind) && numbered && kind == "rec" {
+                        self.scene_loaded = Some(channel + 1);
+                        self.live_due = true; // a scene changes the values the faders show
+                        self.push_state();
+                    }
                 }
             }
         }
     }
 
-    pub fn run_command(&mut self, cmd: &Command, label: &str) {
+    /// True when the driver ran it.
+    pub fn run_command(&mut self, cmd: &Command, label: &str) -> bool {
         let target = cmd.target.clone().unwrap_or_default();
         match self.driver(&cmd.driver).and_then(|d| d.command(&target, &cmd.command)) {
-            Ok(()) => self.log(&format!("  -> {label}: {}", cmd.command)),
-            Err(e) => self.log(&format!("  !! {label}: {e}")),
+            Ok(()) => {
+                self.log(&format!("  -> {label}: {}", cmd.command));
+                true
+            }
+            Err(e) => {
+                self.log(&format!("  !! {label}: {e}"));
+                false
+            }
         }
     }
 }

@@ -875,3 +875,72 @@ fn the_panel_picks_among_the_banks_on_show() {
     assert_eq!(b.base().name, "MK-300");
     assert_eq!(b.facts().visible, [0, 3]);
 }
+
+// -- pedal blocks: S selects a block, the knobs turn its parameters (issue #7) ------------------------------
+
+const BLOCKS: &str = "global: {encoders: {1: {driver: fake, target: g1, label: SPOTIFY}}}
+banks: [{name: pedal, driver: pedal, live: blocks}]";
+
+fn block_bridge() -> (Bridge, Fake) {
+    let fake = Fake::new();
+    fake.get().knobs = vec![
+        mackie_control::drivers::LiveKnob { target: "g2".into(), label: "Gain".into() },
+        mackie_control::drivers::LiveKnob { target: "phones".into(), label: "Tone".into() },
+    ];
+    let (mut b, _) = bridge(BLOCKS, &fake);
+    b.refresh_live();
+    (b, fake)
+}
+
+#[test]
+fn s_on_a_block_selects_it_instead_of_soloing() {
+    let (mut b, fake) = block_bridge();
+    b.take_out();
+    press(&mut b, p::SOLO + 1);
+    assert_eq!(b.soloed, None);
+    assert_eq!(fake.value("main"), 0.5); // nothing was silenced
+    assert_eq!(led(&b.take_out(), p::SOLO + 1).last(), Some(&true));
+    press(&mut b, p::SOLO + 1); // again: unselected
+    assert_eq!(led(&b.take_out(), p::SOLO + 1).last(), Some(&false));
+}
+
+#[test]
+fn the_knobs_turn_the_selected_block_even_over_a_global_knob() {
+    let (mut b, fake) = block_bridge();
+    b.encoder(0, 1);
+    b.drain();
+    assert!(approx(fake.value("g1"), 0.2 + STEP)); // nothing selected: the global knob
+    press(&mut b, p::SOLO + 1);
+    b.encoder(0, 2);
+    b.encoder(1, -1);
+    b.drain();
+    assert!(approx(fake.value("g2"), 0.8 + 2.0 * STEP));
+    assert!(approx(fake.value("phones"), 0.4 - STEP));
+    assert!(approx(fake.value("g1"), 0.2 + STEP)); // untouched
+    let knobs: Vec<String> = b.facts().knobs.values().map(|d| d.label.clone()).collect();
+    assert_eq!(knobs, ["Gain", "Tone"]);
+}
+
+#[test]
+fn a_driver_that_nudges_on_its_own_is_left_to_it() {
+    let (mut b, fake) = block_bridge();
+    fake.get().nudged = Some("Gain 42".into());
+    press(&mut b, p::SOLO);
+    b.encoder(0, 3);
+    b.drain();
+    assert_eq!(fake.get().nudges, [("g2".to_string(), 3)]);
+    assert!(approx(fake.value("g2"), 0.8)); // no read/STEP/write on top
+    assert!(b.take_changes().iter().any(|c| c.label == "Gain 42"));
+}
+
+#[test]
+fn an_r_command_with_n_gets_the_button_number() {
+    let fake = Fake::new();
+    fake.get().buttons = &[("rec", "scene {n}")];
+    fake.get().commands = true;
+    let (mut b, _) = bridge(BLOCKS, &fake);
+    b.refresh_live();
+    press(&mut b, p::REC + 2);
+    assert_eq!(fake.get().ran.last().map(|r| r.1.as_str()), Some("scene 3"));
+    assert_eq!(b.scene_loaded, Some(3));
+}

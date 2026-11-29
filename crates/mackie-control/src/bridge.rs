@@ -85,6 +85,10 @@ pub struct Bridge {
     changes: Vec<Change>,
     /// Bank index -> faders a live bank has now.
     live: HashMap<usize, BTreeMap<u32, Destination>>,
+    /// Bank index -> fader -> what the knobs turn while S has that fader selected (a pedal block's params).
+    live_knobs: HashMap<usize, BTreeMap<u32, Vec<Destination>>>,
+    /// Bank index -> the fader whose block S selected.
+    selected: HashMap<usize, u32>,
     /// Ask the live bank's driver on the next tick.
     live_due: bool,
     live_at: f64,

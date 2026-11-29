@@ -7,9 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use serde_yaml::Value;
 
-use crate::profile::{self, Destination};
+use crate::profile::Destination;
 
 pub mod hd8;
 pub mod mac;
@@ -35,12 +34,22 @@ pub fn unsupported<T>(msg: impl Into<String>) -> Result<T> {
 }
 
 /// A fader a live bank has right now, as the driver hands it over.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LiveFader {
     pub target: String,
     pub label: String,
     pub group: String,
     pub mute: Option<String>,
+    /// What the eight knobs turn while this fader's S has selected it: a pedal block's parameters, in
+    /// order. Empty: S solos the fader, as on any bank.
+    pub knobs: Vec<LiveKnob>,
+}
+
+/// One knob of a selected live fader.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LiveKnob {
+    pub target: String,
+    pub label: String,
 }
 
 /// Targets are `""` when the profile names none.
@@ -67,6 +76,13 @@ pub trait Driver: Send {
 
     fn write(&mut self, target: &str, _value: f64) -> Result<()> {
         unsupported(format!("{}: write {target}", self.name()))
+    }
+
+    /// Turn a knob by `detents` the driver's own way, for a value whose range nobody knows (an MK-300
+    /// knob moves one raw unit per detent). Some(what to show) when it did; None: the bridge reads, adds
+    /// [`crate::bridge::STEP`] per detent and writes, as for any target.
+    fn nudge(&mut self, _target: &str, _detents: i32) -> Result<Option<String>> {
+        Ok(None)
     }
 
     /// The new state.
@@ -137,7 +153,9 @@ pub fn port_hint(name: &str) -> Option<&'static str> {
 /// A driver's buttons, without building it: reading them must not open a connection to gear.
 pub fn buttons(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
-        "hd8" | "mk300" | "ampero2" => &[("rec", "scene")], // R n loads the n-th stored scene
+        "hd8" | "mk300" => &[("rec", "scene")], // R n loads the n-th stored scene
+        // R1-R5 are the patch's five scenes; {n} is the button's channel, 1-based.
+        "ampero2" => &[("rec", "scene {n}")],
         "app" => &[("play", "playpause"), ("stop", "pause"), ("forward", "next track"), ("rewind", "previous track")],
         // No stop: macOS has no stop key (2026-11-28, docs/media-keys.md).
         "media" => &[("play", "playpause"), ("forward", "next"), ("rewind", "previous")],
@@ -153,15 +171,11 @@ pub struct DefaultBank {
     pub faders: BTreeMap<u32, Destination>,
 }
 
-fn default_bank(yaml: &str) -> DefaultBank {
-    let v: Value = serde_yaml::from_str(yaml).expect("a driver's default bank is valid YAML");
-    let m = v.as_mapping().expect("a default bank is a mapping");
-    DefaultBank {
-        name: m.get("name").and_then(Value::as_str).unwrap_or_default().into(),
-        live: m.get("live").and_then(Value::as_str).map(Into::into),
-        faders: profile::destinations(m.get("faders").and_then(Value::as_mapping))
-            .expect("a driver's default bank is a valid profile bank"),
-    }
+fn pages(name: &str) -> Vec<DefaultBank> {
+    [(name.to_string(), pedal::PAGE_1), (format!("{name} 2"), pedal::PAGE_2)]
+        .into_iter()
+        .map(|(name, live)| DefaultBank { name, live: Some(live.into()), faders: BTreeMap::new() })
+        .collect()
 }
 
 /// The banks this device is worth on its own: the same gear has the same knobs in every rig, so the map
@@ -169,12 +183,10 @@ fn default_bank(yaml: &str) -> DefaultBank {
 pub fn default_banks(name: &str) -> Vec<DefaultBank> {
     match name {
         "hd8" => hd8::default_banks(),
-        "mk300" => vec![default_bank(
-            "{name: MK-300, faders: {1: {driver: mk300, target: volume, label: MK-300 VOL, group: out}}}",
-        )],
-        "ampero2" => vec![default_bank(
-            "{name: AMPERO, faders: {1: {driver: ampero2, target: volume, label: AMPERO VOL, group: out}}}",
-        )],
+        // The blocks of the loaded preset, in chain order: eight on the first page, the rest and the preset
+        // volume on the second (2026-11-28, issue #7).
+        "mk300" => pages("MK-300"),
+        "ampero2" => pages("AMPERO"),
         // One device: its outputs and its inputs are two scenes the arrows page through, not two banks
         // (2026-10-01).
         "openrig" => vec![DefaultBank { name: "JoVee".into(), live: Some("mixer".into()), faders: BTreeMap::new() }],

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mackie_control::bridge::{Bridge, Factory};
-use mackie_control::drivers::{unsupported, Driver, LiveFader, Result, Unsupported};
+use mackie_control::drivers::{unsupported, Driver, LiveFader, LiveKnob, Result, Unsupported};
 use mackie_control::profile::parse_str;
 use mackie_control::protocol::Out;
 use mackie_control::state::State;
@@ -35,6 +35,11 @@ pub struct Gear {
     /// A live bank's strips.
     pub strips: Vec<String>,
     pub live_down: bool,
+    /// The knobs every live strip carries (a pedal block's parameters).
+    pub knobs: Vec<LiveKnob>,
+    /// What nudge answers; None: the bridge does the arithmetic.
+    pub nudged: Option<String>,
+    pub nudges: Vec<(String, i32)>,
 }
 
 impl Default for Gear {
@@ -63,6 +68,9 @@ impl Default for Gear {
             asked: Vec::new(),
             strips: vec!["main".into(), "phones".into()],
             live_down: false,
+            knobs: Vec::new(),
+            nudged: None,
+            nudges: Vec::new(),
         }
     }
 }
@@ -117,7 +125,7 @@ impl Driver for FakeDriver {
             .iter()
             .zip(1..)
             .map(|(t, n)| {
-                (n, LiveFader { target: t.clone(), label: t.to_uppercase(), group: String::new(), mute: None })
+                (n, LiveFader { target: t.clone(), label: t.to_uppercase(), knobs: g.knobs.clone(), ..Default::default() })
             })
             .collect())
     }
@@ -134,6 +142,12 @@ impl Driver for FakeDriver {
     fn write(&mut self, target: &str, value: f64) -> Result<()> {
         self.gear.get().values.insert(target.into(), value);
         Ok(())
+    }
+
+    fn nudge(&mut self, target: &str, detents: i32) -> Result<Option<String>> {
+        let mut g = self.gear.get();
+        g.nudges.push((target.into(), detents));
+        Ok(g.nudged.clone())
     }
 
     fn toggle(&mut self, target: &str) -> Result<bool> {

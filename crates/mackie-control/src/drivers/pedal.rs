@@ -5,29 +5,31 @@
 //! plugged in -- so the connection is opened on first use, dropped on any failure, and tried again on the
 //! next operation.
 
-use hotone_ampero2::device::Ampero;
-use hotone_ampero2::{patch, protocol as amp};
-use mvave_mk300::device::MVave;
-use mvave_mk300::mk300::OFF_VOL;
-use mvave_mk300::protocol::SPACE_PRESET;
-use pedal_core::midi::Transport;
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
-use super::{Driver, Result, Unsupported};
+use super::{unsupported, LiveFader, LiveKnob, Result, Unsupported};
+
+mod ampero;
+mod mk300;
+
+pub use ampero::{Ampero2, AmperoClient};
+pub use mk300::{Mk300, Mk300Client};
 
 pub type Connect<C> = Box<dyn FnMut() -> std::result::Result<C, String> + Send>;
 
-struct Pedal<C> {
+pub(crate) struct Pedal<C> {
     label: &'static str,
     connect: Connect<C>,
     client: Option<C>,
 }
 
 impl<C> Pedal<C> {
-    fn new(label: &'static str, connect: Connect<C>) -> Self {
+    pub(crate) fn new(label: &'static str, connect: Connect<C>) -> Self {
         Pedal { label, connect, client: None }
     }
 
-    fn with<T>(&mut self, operation: impl FnOnce(&mut C) -> std::result::Result<T, String>) -> Result<T> {
+    pub(crate) fn with<T>(&mut self, operation: impl FnOnce(&mut C) -> std::result::Result<T, String>) -> Result<T> {
         if self.client.is_none() {
             let c = (self.connect)().map_err(|e| Unsupported(format!("{} is not connected ({e})", self.label)))?;
             self.client = Some(c);
@@ -40,195 +42,70 @@ impl<C> Pedal<C> {
     }
 }
 
-fn to_percent(value: f64) -> u16 {
+pub(crate) fn to_percent(value: f64) -> u16 {
     (value.clamp(0.0, 1.0) * 100.0).round() as u16
 }
 
-// -- M-VAVE MK-300 ------------------------------------------------------------------------------------------
+/// A pedal bank's two pages (issue #7): the first eight blocks of the chain, then the rest with the
+/// preset volume on fader 8.
+pub const PAGE_1: &str = "blocks 1";
+pub const PAGE_2: &str = "blocks 2";
+const PER_PAGE: usize = 8;
 
-/// The few calls the driver needs from the MK-300.
-pub trait Mk300Client: Send {
-    fn volume(&mut self) -> std::result::Result<f64, String>;
-    fn set_volume(&mut self, v: u16) -> std::result::Result<(), String>;
-    fn preset_names(&mut self) -> std::result::Result<Vec<String>, String>;
-    fn load_preset(&mut self, index: usize) -> std::result::Result<(), String>;
-    fn current(&mut self) -> std::result::Result<usize, String>;
+/// How long a read pedal image stands for the pedal: the bridge asks once a second, and every fader and
+/// lamp reads it in between.
+pub(crate) const FRESH: Duration = Duration::from_secs(1);
+
+pub(crate) fn stale(at: Option<Instant>) -> bool {
+    at.is_none_or(|t| t.elapsed() >= FRESH)
 }
 
-impl<T: Transport + Send + 'static> Mk300Client for MVave<T> {
-    fn volume(&mut self) -> std::result::Result<f64, String> {
-        Ok(f64::from(self.read_preset().map_err(|e| e.to_string())?.volume()))
-    }
-
-    fn set_volume(&mut self, v: u16) -> std::result::Result<(), String> {
-        self.set_u16(OFF_VOL as u32, i64::from(v), SPACE_PRESET).map_err(|e| e.to_string())
-    }
-
-    fn preset_names(&mut self) -> std::result::Result<Vec<String>, String> {
-        MVave::preset_names(self).map_err(|e| e.to_string())
-    }
-
-    fn load_preset(&mut self, index: usize) -> std::result::Result<(), String> {
-        MVave::load_preset(self, index as u32).map_err(|e| e.to_string())
-    }
-
-    fn current(&mut self) -> std::result::Result<usize, String> {
-        self.current_preset_index().map(usize::from).map_err(|e| e.to_string())
-    }
+/// The parameter a block's fader moves: its output level when it has one, else its mix, else none.
+pub(crate) fn level(names: &[&str]) -> Option<usize> {
+    ["level", "output", "volume", "vol", "mix"]
+        .iter()
+        .find_map(|want| names.iter().position(|n| n.eq_ignore_ascii_case(want)))
 }
 
-/// M-VAVE MK-300 over USB SysEx.
-///
-/// Everything here is read back from the pedal's edit buffer, so a fader on it takes over like any other.
-/// The presets (160) are its scenes.
-pub struct Mk300 {
-    pedal: Pedal<Box<dyn Mk300Client>>,
-    /// Reading the 160 names takes a second on the pedal (measured 2026-09-22): read them once, not on
-    /// every arrow press.
-    names: Option<Vec<String>>,
+/// One block of the chain as a fader: `target` its level (or "" when it has none), `mute` its power, the
+/// knobs its parameters.
+pub(crate) struct Block {
+    pub label: String,
+    pub target: String,
+    pub power: String,
+    pub knobs: Vec<LiveKnob>,
 }
 
-impl Mk300 {
-    pub fn new() -> Self {
-        Self::with(Box::new(|| {
-            MVave::open(None).map(|d| Box::new(d) as Box<dyn Mk300Client>).map_err(|e| e.to_string())
-        }))
+/// The faders of page `which`, from the blocks in chain order and the preset volume.
+pub(crate) fn page(which: &str, blocks: Vec<Block>, volume: (&str, &str)) -> Result<BTreeMap<u32, LiveFader>> {
+    let fader = |b: Block| LiveFader {
+        target: b.target,
+        label: b.label,
+        group: "blocks".into(),
+        mute: Some(b.power),
+        knobs: b.knobs,
+    };
+    let mut faders: BTreeMap<u32, LiveFader> = match which {
+        PAGE_1 => blocks.into_iter().take(PER_PAGE).map(fader).zip(1..).map(|(f, n)| (n, f)).collect(),
+        PAGE_2 => blocks.into_iter().skip(PER_PAGE).take(PER_PAGE - 1).map(fader).zip(1..).map(|(f, n)| (n, f)).collect(),
+        _ => return unsupported(format!("no page '{which}'")),
+    };
+    if which == PAGE_2 {
+        let (target, label) = volume;
+        faders.insert(8, LiveFader { target: target.into(), label: label.into(), group: "out".into(), ..Default::default() });
     }
-
-    pub fn with(connect: Connect<Box<dyn Mk300Client>>) -> Self {
-        Mk300 { pedal: Pedal::new("MK-300", connect), names: None }
-    }
+    Ok(faders)
 }
 
-impl Default for Mk300 {
-    fn default() -> Self {
-        Self::new()
-    }
+/// `prefix:a:b` -> (a, b).
+pub(crate) fn two(target: &str, prefix: &str) -> Option<(usize, usize)> {
+    let mut parts = target.strip_prefix(prefix)?.strip_prefix(':')?.split(':');
+    let a = parts.next()?.parse().ok()?;
+    let b = parts.next()?.parse().ok()?;
+    parts.next().is_none().then_some((a, b))
 }
 
-impl Driver for Mk300 {
-    fn name(&self) -> &str {
-        "mk300"
-    }
-
-    fn read(&mut self, _target: &str) -> Result<Option<f64>> {
-        self.pedal.with(|c| c.volume()).map(|v| Some(v / 100.0))
-    }
-
-    fn write(&mut self, _target: &str, value: f64) -> Result<()> {
-        let v = to_percent(value);
-        self.pedal.with(|c| c.set_volume(v))
-    }
-
-    fn scenes(&mut self) -> Result<Vec<String>> {
-        if self.names.is_none() {
-            let names = self.pedal.with(|c| c.preset_names())?;
-            self.names = Some(names.iter().map(|n| n.trim().to_string()).collect());
-        }
-        Ok(self.names.clone().unwrap_or_default())
-    }
-
-    fn current_scene(&mut self) -> Result<Option<usize>> {
-        self.pedal.with(|c| c.current()).map(Some)
-    }
-
-    fn load_scene(&mut self, index: usize) -> Result<()> {
-        self.scenes()?;
-        self.pedal.with(|c| c.load_preset(index))
-    }
-}
-
-// -- Hotone Ampero II Stage ---------------------------------------------------------------------------------
-
-pub trait AmperoClient: Send {
-    fn set_volume(&mut self, v: u16) -> std::result::Result<(), String>;
-    fn patch_names(&mut self) -> std::result::Result<Vec<String>, String>;
-    fn load_patch(&mut self, index: usize) -> std::result::Result<(), String>;
-    fn current(&mut self) -> std::result::Result<usize, String>;
-}
-
-impl<T: Transport + Send + 'static> AmperoClient for Ampero<T> {
-    fn set_volume(&mut self, v: u16) -> std::result::Result<(), String> {
-        self.send(&amp::msg_set_patch_volume(v)).map_err(|e| e.to_string())
-    }
-
-    fn patch_names(&mut self) -> std::result::Result<Vec<String>, String> {
-        let query = amp::msg_query_inventory("patches").map_err(|e| e.to_string())?;
-        let dump = self.request_dump(&query).map_err(|e| e.to_string())?;
-        Ok(patch::patch_names(&patch::decode_reply(&dump).map_err(|e| e.to_string())?))
-    }
-
-    fn load_patch(&mut self, index: usize) -> std::result::Result<(), String> {
-        self.send(&amp::msg_load_patch(index as u32)).map_err(|e| e.to_string())
-    }
-
-    fn current(&mut self) -> std::result::Result<usize, String> {
-        self.current_patch().map(|i| i as usize).map_err(|e| e.to_string())
-    }
-}
-
-/// Hotone Ampero II Stage over USB SysEx.
-///
-/// The patch volume can be written but not read -- the protocol has no query for it. So `read` answers
-/// None until the driver has written a value (the bridge then applies a fader at once instead of waiting
-/// for takeover), and forgets it when a patch loads, because the volume belongs to the patch. The patches
-/// (300) are its scenes.
-pub struct Ampero2 {
-    pedal: Pedal<Box<dyn AmperoClient>>,
-    written: Option<f64>,
-    /// 300 names: ask once, not per press.
-    names: Option<Vec<String>>,
-}
-
-impl Ampero2 {
-    pub fn new() -> Self {
-        Self::with(Box::new(|| {
-            Ampero::open(None).map(|d| Box::new(d) as Box<dyn AmperoClient>).map_err(|e| e.to_string())
-        }))
-    }
-
-    pub fn with(connect: Connect<Box<dyn AmperoClient>>) -> Self {
-        Ampero2 { pedal: Pedal::new("Ampero II", connect), written: None, names: None }
-    }
-}
-
-impl Default for Ampero2 {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Driver for Ampero2 {
-    fn name(&self) -> &str {
-        "ampero2"
-    }
-
-    fn read(&mut self, _target: &str) -> Result<Option<f64>> {
-        Ok(self.written)
-    }
-
-    fn write(&mut self, _target: &str, value: f64) -> Result<()> {
-        let v = to_percent(value);
-        self.pedal.with(|c| c.set_volume(v))?;
-        self.written = Some(f64::from(v) / 100.0);
-        Ok(())
-    }
-
-    fn scenes(&mut self) -> Result<Vec<String>> {
-        if self.names.is_none() {
-            self.names = Some(self.pedal.with(|c| c.patch_names())?);
-        }
-        Ok(self.names.clone().unwrap_or_default())
-    }
-
-    fn current_scene(&mut self) -> Result<Option<usize>> {
-        self.pedal.with(|c| c.current()).map(Some)
-    }
-
-    fn load_scene(&mut self, index: usize) -> Result<()> {
-        self.scenes()?;
-        self.pedal.with(|c| c.load_patch(index))?;
-        self.written = None;
-        Ok(())
-    }
+/// `prefix:a` -> a.
+pub(crate) fn one(target: &str, prefix: &str) -> Option<usize> {
+    target.strip_prefix(prefix)?.strip_prefix(':')?.parse().ok()
 }
