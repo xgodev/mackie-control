@@ -1,0 +1,10 @@
+[package]
+name = "mackie-view"
+description = "What the mackie-control bridge and its GUI hand each other"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

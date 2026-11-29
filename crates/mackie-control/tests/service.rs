@@ -40,7 +40,7 @@ fn install_writes_an_agent_that_restarts_the_bridge() {
     let data = plist::Value::from_file(&dest).unwrap().into_dictionary().unwrap();
     let args: Vec<&str> = data["ProgramArguments"].as_array().unwrap().iter().map(|v| v.as_string().unwrap()).collect();
     let canonical = profile.canonicalize().unwrap();
-    assert_eq!(args, ["/bin/mackie", "bridge", canonical.to_str().unwrap()]);
+    assert_eq!(args, ["/bin/mackie", "bridge", canonical.to_str().unwrap(), "--gui"]);
     assert_eq!(data["KeepAlive"].as_boolean(), Some(true));
     assert_eq!(data["RunAtLoad"].as_boolean(), Some(true));
     let log = home.path().join("Library/Logs/mackie-control.log");

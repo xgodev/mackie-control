@@ -21,7 +21,8 @@ use crate::defaults::expand;
 use crate::profile::{load_profile, Profile};
 use crate::state::{default_path, State};
 use crate::surfaces;
-use crate::view::{Change, Command, Facts};
+use crate::view::Facts;
+use mackie_view::{Change, Command};
 
 /// s between reads of the surface.
 pub const POLL: f64 = 0.005;

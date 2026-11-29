@@ -1,0 +1,108 @@
+// Responsibility: the HUD at the top right of the screen -- what the surface just did, then it fades out.
+
+import { Neon } from "theme.slint";
+
+export component Hud inherits Window {
+    // "UC", "FADER 2": the place split at its dot.
+    in property <string> where;
+    in property <string> what;
+    in property <string> name;
+    in property <string> reading;
+    in property <string> unit;
+    in property <float> level;
+    in property <bool> has-level;
+    in property <bool> visible-now;
+
+    title: "mackie-control HUD";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: Neon.body;
+    width: 380px;
+
+    glass := Rectangle {
+        opacity: root.visible-now ? 1 : 0;
+        animate opacity { duration: 400ms; easing: ease-out; }
+        background: Neon.lcd;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Neon.lcd-edge;
+        accessible-role: text;
+        accessible-label: root.name + " " + root.reading + root.unit;
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 16px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: root.where.to-uppercase();
+                    font-size: 12px;
+                    font-weight: 600;
+                    letter-spacing: 1.8px;
+                    color: Neon.accent;
+                    accessible-role: none;
+                }
+                Text {
+                    text: root.what.to-uppercase();
+                    font-size: 12px;
+                    font-weight: 600;
+                    letter-spacing: 1.8px;
+                    color: Neon.ink-2;
+                    accessible-role: none;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: root.name;
+                    font-size: 26px;
+                    font-weight: 700;
+                    color: Neon.ink;
+                    vertical-alignment: bottom;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                Text {
+                    text: root.reading;
+                    font-family: Neon.title;
+                    font-size: 56px;
+                    color: Neon.accent;
+                    vertical-alignment: bottom;
+                    accessible-role: none;
+                }
+                if root.unit != "": Text {
+                    text: root.unit;
+                    font-family: Neon.title;
+                    font-size: 26px;
+                    color: Neon.accent;
+                    vertical-alignment: bottom;
+                    accessible-role: none;
+                }
+            }
+            if root.has-level: Rectangle {
+                height: 22px;
+                Rectangle {
+                    y: 9px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Neon.well-2;
+                    border-width: 1px;
+                    border-color: Neon.line-soft;
+                }
+                Rectangle {
+                    x: 0;
+                    y: 9px;
+                    width: parent.width * root.level;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Neon.accent;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-color: Neon.accent;
+                }
+            }
+        }
+    }
+}

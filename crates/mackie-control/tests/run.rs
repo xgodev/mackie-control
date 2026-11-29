@@ -258,7 +258,8 @@ fn the_bridge_runs_against_the_expanded_profile() {
 #[test]
 fn the_run_hands_the_panel_facts_and_changes_and_takes_its_commands() {
     use mackie_control::run::Panel;
-    use mackie_control::view::{Command, Facts};
+    use mackie_control::view::Facts;
+    use mackie_view::Command;
     use std::sync::mpsc::channel;
 
     temp_state();

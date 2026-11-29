@@ -1,0 +1,14 @@
+[package]
+name = "mackie-ui-hud"
+description = "The generated Slint code of the mackie-control hud window"
+publish = false
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

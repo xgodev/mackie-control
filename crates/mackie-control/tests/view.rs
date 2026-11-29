@@ -9,14 +9,15 @@ use common::*;
 use mackie_control::bridge::Factory;
 use mackie_control::profile::parse_str;
 use mackie_control::protocol as p;
-use mackie_control::view::{snapshot, Change, Command, Reading};
+use mackie_control::view::snapshot;
+use mackie_view::{Change, Command, Reading, Snapshot};
 
 fn factory(fake: &Fake) -> Factory {
     let f = fake.clone();
     Box::new(move |name| Ok(f.driver(name)))
 }
 
-fn shot(yaml: &str, fake: &Fake, b: &mackie_control::bridge::Bridge) -> mackie_control::view::Snapshot {
+fn shot(yaml: &str, fake: &Fake, b: &mackie_control::bridge::Bridge) -> Snapshot {
     let profile = parse_str(yaml).unwrap();
     snapshot(&profile, &b.facts(), &mut HashMap::new(), &mut factory(fake))
 }

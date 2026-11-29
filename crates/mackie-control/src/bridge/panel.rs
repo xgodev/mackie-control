@@ -4,7 +4,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-use crate::view::{Command, Facts};
+use crate::view::Facts;
+use mackie_view::Command;
 
 impl Bridge {
     /// What the surface did since the last call, oldest first.

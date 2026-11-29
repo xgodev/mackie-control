@@ -66,6 +66,8 @@ pub fn plist(profile: &Path, binary: &Path, home: &Path, path: &str) -> plist::V
             binary.display().to_string().into(),
             "bridge".into(),
             profile.display().to_string().into(),
+            // The agent runs in the login session, so it can show the menu bar icon and the HUD.
+            "--gui".into(),
         ]),
     );
     d.insert("RunAtLoad".into(), true.into());

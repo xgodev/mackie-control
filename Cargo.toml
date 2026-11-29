@@ -1,6 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/quantum-hd8", "crates/mackie-control"]
+members = [
+    "crates/quantum-hd8",
+    "crates/mackie-control",
+    "crates/mackie-view",
+    "crates/mackie-ui-panel",
+    "crates/mackie-ui-hud",
+    "crates/mackie-gui",
+]
 
 [workspace.package]
 edition = "2021"
@@ -11,6 +18,10 @@ repository = "https://github.com/xgodev/mackie-control"
 
 [workspace.dependencies]
 quantum-hd8 = { path = "crates/quantum-hd8" }
+mackie-view = { path = "crates/mackie-view" }
+mackie-gui = { path = "crates/mackie-gui" }
+slint = { version = "~1.18.1", features = ["unstable-winit-030"] }
+slint-build = "~1.18.1"
 pedal-core = { git = "ssh://git@github.com/xgodev/pedal-drivers.git", branch = "main" }
 mvave-mk300 = { git = "ssh://git@github.com/xgodev/pedal-drivers.git", branch = "main" }
 hotone-ampero2 = { git = "ssh://git@github.com/xgodev/pedal-drivers.git", branch = "main" }

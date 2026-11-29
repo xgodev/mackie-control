@@ -24,7 +24,7 @@ use crate::drivers::{self, Driver, Unsupported};
 use crate::profile::{Bank, Command, Destination, Profile};
 use crate::protocol::{self, Button, Event, Out};
 use crate::state::State;
-use crate::view::{Change, Reading};
+use mackie_view::{Change, Reading};
 
 /// s: a fader sends ~40 messages/s, so write only the last.
 pub const INTERVAL: f64 = 0.03;
