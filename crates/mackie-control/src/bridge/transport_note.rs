@@ -45,6 +45,7 @@ impl Bridge {
             live_due: true,
             live_at: 0.0,
             flash: None,
+            absent: HashSet::new(),
         }
     }
 
@@ -162,12 +163,53 @@ impl Bridge {
     }
 
     /// Stop at the ends instead of wrapping: one press too many must not put the rig in a device the user
-    /// was walking away from.
+    /// was walking away from. A bank whose device is unplugged is walked past, as if it were not there.
     pub fn step_bank(&mut self, step: i64) {
-        let last = self.profile.banks.len() as i64 - 1;
-        let target = (self.bank_index as i64 + step).clamp(0, last.max(0)) as usize;
+        let len = self.profile.banks.len() as i64;
+        let (mut i, mut left, mut target) = (self.bank_index as i64, step.abs(), self.bank_index);
+        while left > 0 {
+            i += step.signum();
+            if i < 0 || i >= len {
+                break;
+            }
+            if !self.absent.contains(&(i as usize)) {
+                target = i as usize;
+                left -= 1;
+            }
+        }
         if target != self.bank_index {
             self.select_bank(target);
+        }
+    }
+
+    /// The MIDI ports present now. A bank whose `driver:` needs a port that is not among them leaves the
+    /// surface until it is back -- a pedal that is off is not a bank (2026-11-28, issue #6). Standing on
+    /// such a bank moves to the nearest one still there, the one before it first.
+    pub fn seen_ports(&mut self, names: &[String]) {
+        let absent: HashSet<usize> = (self.profile.banks.iter().enumerate())
+            .filter(|(_, b)| {
+                let hint = b.driver.as_deref().and_then(drivers::port_hint);
+                hint.is_some_and(|h| !names.iter().any(|n| n.contains(h)))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if absent == self.absent {
+            return;
+        }
+        for (i, bank) in self.profile.banks.iter().enumerate() {
+            match (self.absent.contains(&i), absent.contains(&i)) {
+                (false, true) => (self.log)(&format!("** {}: unplugged, bank hidden", bank.name)),
+                (true, false) => (self.log)(&format!("** {}: plugged in, bank back", bank.name)),
+                _ => {}
+            }
+        }
+        self.absent = absent;
+        if self.absent.contains(&self.bank_index) {
+            let len = self.profile.banks.len();
+            let before = (0..self.bank_index).rev().find(|i| !self.absent.contains(i));
+            if let Some(i) = before.or_else(|| (self.bank_index + 1..len).find(|i| !self.absent.contains(i))) {
+                self.select_bank(i);
+            }
         }
     }
 

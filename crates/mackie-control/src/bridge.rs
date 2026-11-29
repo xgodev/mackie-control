@@ -89,4 +89,6 @@ pub struct Bridge {
     live_due: bool,
     live_at: f64,
     flash: Option<Flash>,
+    /// Banks whose device has no MIDI port right now: the arrows walk past them.
+    absent: HashSet<usize>,
 }

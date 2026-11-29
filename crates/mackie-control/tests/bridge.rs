@@ -805,3 +805,52 @@ fn a_fader_whose_gear_stops_answering_does_not_panic() {
     b.fader(0, 0.9); // used to raise TypeError
     b.drain();
 }
+
+const PEDAL_PROFILE: &str = "banks:
+  - {name: UC, faders: {1: {driver: fake, target: main}}}
+  - {name: MK-300, driver: mk300, faders: {1: {driver: fake, target: main}}}
+  - {name: Mac, faders: {1: {driver: fake, target: main}}}
+";
+
+fn ports(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn the_arrows_skip_the_bank_of_an_unplugged_pedal() {
+    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
+    b.seen_ports(&ports(&["SMC-Mixer"]));
+    b.step_bank(1);
+    assert_eq!(b.base().name, "Mac");
+    b.step_bank(-1);
+    assert_eq!(b.base().name, "UC");
+}
+
+#[test]
+fn a_plugged_pedal_has_its_bank_back() {
+    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
+    b.seen_ports(&ports(&["SMC-Mixer"]));
+    b.seen_ports(&ports(&["SMC-Mixer", "USB Composite Device"]));
+    b.step_bank(1);
+    assert_eq!(b.base().name, "MK-300");
+}
+
+#[test]
+fn unplugging_the_pedal_leaves_its_bank() {
+    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
+    b.seen_ports(&ports(&["USB Composite Device"]));
+    b.step_bank(1);
+    b.seen_ports(&ports(&["SMC-Mixer"]));
+    assert_eq!(b.base().name, "UC");
+}
+
+#[test]
+fn an_unplugged_pedal_at_the_end_holds_the_arrow() {
+    let (mut b, _) = bridge(
+        "banks: [{name: UC, faders: {}}, {name: AMPERO, driver: ampero2, faders: {1: {driver: fake, target: main}}}]",
+        &Fake::new(),
+    );
+    b.seen_ports(&ports(&[]));
+    b.step_bank(1);
+    assert_eq!(b.base().name, "UC");
+}

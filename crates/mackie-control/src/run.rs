@@ -271,6 +271,9 @@ pub fn run(profile_path: &str, port: Option<&str>, mut deps: Deps) -> Result<(),
         } else {
             log(&format!("** the surface is back ({src})"));
         }
+        if let Ok(names) = deps.midi.input_names() {
+            bridge.seen_ports(&names);
+        }
         bridge.select_bank(bridge.bank_index);
         first = false;
         let going = read_until_gone(&mut bridge, inp, &hints, &mut deps, &out, &bank);
@@ -335,6 +338,9 @@ fn read_until_gone(
         if since >= deps.watch {
             since = 0.0;
             let names = deps.midi.input_names().ok();
+            if let Some(names) = &names {
+                bridge.seen_ports(names);
+            }
             if names.is_some() && present(hints, names).is_none() {
                 return true;
             }

@@ -116,6 +116,16 @@ pub fn build(name: &str) -> std::result::Result<Box<dyn Driver>, String> {
     })
 }
 
+/// The MIDI port a driver's device shows up as, when it has one: no such port, no device. Read without
+/// building the driver, so asking never opens a connection to gear.
+pub fn port_hint(name: &str) -> Option<&'static str> {
+    match name {
+        "mk300" => Some(mvave_mk300::mk300::PORT_HINT),
+        "ampero2" => Some(hotone_ampero2::device::PORT_NAME),
+        _ => None,
+    }
+}
+
 /// A driver's buttons, without building it: reading them must not open a connection to gear.
 pub fn buttons(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
