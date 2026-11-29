@@ -51,6 +51,12 @@ with a number, and ask which number is the one he means (answer: the knob lamp
 is the fader-position lamp, reachable only by Pitch Bend). Do that first,
 before changing code, and never with the bridge running — it clears the lamps.
 
+## Reading a device needs no go-ahead
+A read-only measurement (dump a patch, list names, ask the current preset) runs
+without asking, with the bridge still up. Only writes to the gear, and stopping
+the bridge, wait for João. (2026-11-29: asked before reading the Ampero's
+patch: "resolve logo porra e para de fazer pergunta imbecil".)
+
 ## Stop the bridge only with João's go-ahead
 A `pkill -f "mackie bridge"` for a measurement also kills the one he just
 started in his terminal (it happened twice on 2026-09-22). Say it will stop,
