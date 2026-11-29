@@ -298,29 +298,36 @@ fn fill_panel(panel: &Panel, s: &Snapshot) {
 fn show_panel(panel: &Panel, icon: tray_icon::Rect) {
     let window = panel.window();
     let logical = window.size().width as f64 / window.scale_factor() as f64;
-    let icon_scale = window
+    // The icon's screen, as (left, right, scale) in physical pixels.
+    let screen = window
         .with_winit_window(|w| {
             w.available_monitors()
                 .find(|m| {
                     let (p, s) = (m.position(), m.size());
                     let (x, y) = (icon.position.x, icon.position.y);
                     x >= p.x as f64
-                        && x < (p.x + s.width as i32) as f64
+                        && x < p.x as f64 + s.width as f64
                         && y >= p.y as f64
-                        && y < (p.y + s.height as i32) as f64
+                        && y < p.y as f64 + s.height as f64
                 })
-                .map(|m| m.scale_factor())
+                .map(|m| (m.position().x as f64, m.position().x as f64 + m.size().width as f64, m.scale_factor()))
         })
-        .flatten()
-        .unwrap_or(window.scale_factor() as f64);
-    let x = icon.position.x + icon.size.width as f64 / 2.0 - logical * icon_scale / 2.0;
+        .flatten();
+    let icon_scale = screen.map(|(_, _, s)| s).unwrap_or(window.scale_factor() as f64);
+    let width = logical * icon_scale;
+    let mut x = icon.position.x + icon.size.width as f64 / 2.0 - width / 2.0;
+    // Wholly on that screen: a panel over the edge of a screen of another scale spins the same way.
+    if let Some((left, right, _)) = screen {
+        let margin = 8.0 * icon_scale;
+        x = x.min(right - width - margin).max(left + margin);
+    }
     let y = icon.position.y + icon.size.height as f64 + 4.0;
     window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     let _ = panel.show();
     window.with_winit_window(|w| w.focus_window());
     let size = window.size();
     eprintln!(
-        "panel: shown at {x:.0},{y:.0}, {}x{}, scale {icon_scale}, visible {}",
+        "panel: shown at {x:.0},{y:.0}, {}x{}, screen {screen:?}, visible {}",
         size.width,
         size.height,
         window.is_visible()
