@@ -675,7 +675,7 @@ fn openrig_banks_are_live_and_expand_from_a_bare_bank() {
     let p = expand(parse_str("banks: [{driver: openrig}]").unwrap()).unwrap();
     let banks: Vec<(&str, Option<&str>, usize)> =
         p.banks.iter().map(|b| (b.name.as_str(), b.live.as_deref(), b.faders.len())).collect();
-    assert_eq!(banks, [("OpenRig", Some("mixer"), 0)]);
+    assert_eq!(banks, [("JoVee", Some("mixer"), 0)]);
 }
 
 #[test]

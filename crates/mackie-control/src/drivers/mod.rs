@@ -155,7 +155,7 @@ pub fn default_banks(name: &str) -> Vec<DefaultBank> {
         )],
         // One device: its outputs and its inputs are two scenes the arrows page through, not two banks
         // (2026-10-01).
-        "openrig" => vec![DefaultBank { name: "OpenRig".into(), live: Some("mixer".into()), faders: BTreeMap::new() }],
+        "openrig" => vec![DefaultBank { name: "JoVee".into(), live: Some("mixer".into()), faders: BTreeMap::new() }],
         _ => Vec::new(),
     }
 }
