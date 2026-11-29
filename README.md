@@ -20,6 +20,16 @@ computer has to translate.
 
 **Site:** <https://xgodev.github.io/mackie-control/>
 
+## The surface
+
+<img src="docs/screenshots/smc-mixer.jpg" width="440" alt="M-VAVE SMC-Mixer">
+
+Built and measured on the **M-VAVE SMC-Mixer** (photo: M-VAVE): eight faders, eight
+endless knobs, M/S/R per channel and a transport row, over USB or Bluetooth.
+Any Mackie Control surface works.
+**[Buy the SMC-Mixer on Mercado Livre](https://meli.la/32tZ3nU)** — affiliate link: a purchase
+through it supports this project at no extra cost to you.
+
 ## Install
 
 ### The app

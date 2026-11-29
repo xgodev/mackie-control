@@ -106,6 +106,14 @@ app na minha maquina e reiniciar o servico".)
   the moved lock. **Why:** a Jam beta shipped a ruler four commits behind its `main`; the owner: "entre as
   dependencias do jovee nao pode ter trava por versao, sempre tem que ser a ultima versao da main".
 
+## The site and README show the hardware and how to buy it
+`docs/index.html` and `README.md` carry a photo of the surface (the M-VAVE photo,
+credited) and a buy link with João's affiliate tag (Mercado Livre `https://meli.la/32tZ3nU`,
+account FARIAJOOPAULO62), marked `rel="sponsored"` and disclosed as an affiliate link.
+Supported gear added to the site gets the same photo + affiliate link.
+**Why:** (2026-11-28) the first site shipped with screenshots only: "vc nao colocou nem a
+foto do mixer… precisamos colocar um link para comprar e precisamos ser afiliado".
+
 ## OpenRig is now JoVee
 OpenRig does not exist any more: the app is **JoVee** (`xgodev/jovee`). Anything João
 sees (screens, mockups, docs, log lines) says JoVee; `openrig` survives only as an
