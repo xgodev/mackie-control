@@ -98,6 +98,12 @@ pub trait Driver: Send {
     fn load_scene(&mut self, _index: usize) -> Result<()> {
         unsupported(format!("{}: scenes", self.name()))
     }
+
+    /// Whether the device is there now, for a device with no MIDI port to look for ([`port_hint`]). None:
+    /// it is always there (the Mac). May block for a network timeout: it is asked off the MIDI thread.
+    fn present(&mut self) -> Option<bool> {
+        None
+    }
 }
 
 /// Every driver a profile can name.
@@ -120,6 +126,8 @@ pub fn build(name: &str) -> std::result::Result<Box<dyn Driver>, String> {
 /// building the driver, so asking never opens a connection to gear.
 pub fn port_hint(name: &str) -> Option<&'static str> {
     match name {
+        // Both HD 8 ports ("Quantum HD 8 Control", "Quantum HD 8 MIDI") were listed with it on (2026-11-28).
+        "hd8" => Some("Quantum HD 8"),
         "mk300" => Some(mvave_mk300::mk300::PORT_HINT),
         "ampero2" => Some(hotone_ampero2::device::PORT_NAME),
         _ => None,

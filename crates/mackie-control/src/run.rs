@@ -9,15 +9,16 @@
 //! This loop is the bridge thread: it owns the [`Bridge`] and its drivers. The MIDI callback only queues
 //! bytes; the transport lamps are asked from a thread of their own, with drivers of their own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::bridge::{transport_leds, Bridge, Factory, INTERVAL, TRANSPORT_EVERY};
+use crate::bridge::{absent_banks, transport_leds, Bridge, Factory, INTERVAL, TRANSPORT_EVERY};
 use crate::defaults::expand;
+use crate::drivers::Driver;
 use crate::profile::{load_profile, Profile};
 use crate::state::{default_path, State};
 use crate::surfaces;
@@ -200,6 +201,33 @@ fn present(hints: &[String], names: Option<Vec<String>>) -> Option<String> {
     find_port(hints, &names?).ok()
 }
 
+/// The banks whose device is off, as last seen; taken by the MIDI thread when it changes.
+type Absent = Arc<Mutex<Option<HashSet<usize>>>>;
+
+/// Which devices are on, once a second, with drivers of their own: JoVee's answer can take a network
+/// timeout, and the MIDI thread never waits on one.
+fn spawn_presence(profile: Profile, mut factory: Factory, absent: Absent) {
+    std::thread::spawn(move || {
+        let mut drivers: HashMap<String, Box<dyn Driver>> = HashMap::new();
+        let mut last: Option<HashSet<usize>> = None;
+        loop {
+            let ports = CoreMidi.input_names().unwrap_or_default();
+            let mut present = |name: &str| {
+                if !drivers.contains_key(name) {
+                    drivers.insert(name.to_string(), factory(name).ok()?);
+                }
+                drivers.get_mut(name)?.present()
+            };
+            let now = absent_banks(&profile, &ports, &mut present);
+            if last.as_ref() != Some(&now) {
+                *absent.lock().unwrap() = Some(now.clone());
+                last = Some(now);
+            }
+            std::thread::sleep(Duration::from_secs_f64(TRANSPORT_EVERY));
+        }
+    });
+}
+
 /// The transport lamps, once a second, with drivers of their own: a 117 ms AppleScript must never delay a
 /// button or a fader.
 fn spawn_transport(profile: Profile, mut factory: Factory, bank: Arc<AtomicUsize>, out: Shared) {
@@ -239,7 +267,9 @@ pub fn run(profile_path: &str, port: Option<&str>, mut deps: Deps) -> Result<(),
         Some(State::new(default_path(profile_path))),
     );
     bridge.restore();
+    let absent: Absent = Arc::new(Mutex::new(None));
     if deps.transport {
+        spawn_presence(profile.clone(), (deps.factory)(), absent.clone());
         spawn_transport(profile, (deps.factory)(), bank.clone(), out.clone());
     }
 
@@ -271,12 +301,9 @@ pub fn run(profile_path: &str, port: Option<&str>, mut deps: Deps) -> Result<(),
         } else {
             log(&format!("** the surface is back ({src})"));
         }
-        if let Ok(names) = deps.midi.input_names() {
-            bridge.seen_ports(&names);
-        }
         bridge.select_bank(bridge.bank_index);
         first = false;
-        let going = read_until_gone(&mut bridge, inp, &hints, &mut deps, &out, &bank);
+        let going = read_until_gone(&mut bridge, inp, &hints, &mut deps, &out, &bank, &absent);
         *out.lock().unwrap() = None;
         if !going {
             return Ok(());
@@ -294,6 +321,7 @@ fn read_until_gone(
     deps: &mut Deps,
     out: &Shared,
     bank: &AtomicUsize,
+    absent: &Absent,
 ) -> bool {
     let (mut since, mut drained) = (0.0, 0.0);
     loop {
@@ -320,6 +348,9 @@ fn read_until_gone(
                 drop(panel.changes.send(change));
             }
         }
+        if let Some(off) = absent.lock().unwrap().take() {
+            bridge.set_absent(off);
+        }
         send_all(out, bridge);
         bank.store(bridge.bank_index, Ordering::Relaxed);
         if !(deps.sleep)(POLL) {
@@ -338,9 +369,6 @@ fn read_until_gone(
         if since >= deps.watch {
             since = 0.0;
             let names = deps.midi.input_names().ok();
-            if let Some(names) = &names {
-                bridge.seen_ports(names);
-            }
             if names.is_some() && present(hints, names).is_none() {
                 return true;
             }

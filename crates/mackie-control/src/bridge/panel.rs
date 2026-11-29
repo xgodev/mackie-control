@@ -23,13 +23,19 @@ impl Bridge {
             soloed: self.soloed,
             zeroed: self.value_before.keys().cloned().collect(),
             scene: self.scene_index(),
+            visible: self.visible(),
         }
     }
 
     /// Do what the panel asked. A refused write is logged, like one from the surface.
     pub fn apply(&mut self, command: Command) {
         match command {
-            Command::Bank(i) => self.select_bank(i),
+            // The panel lists only the banks on show, so its i is a position among those.
+            Command::Bank(i) => {
+                if let Some(&bank) = self.visible().get(i) {
+                    self.select_bank(bank);
+                }
+            }
             Command::Fader(n, value) => {
                 let Some(dest) = self.destination(n) else { return };
                 // The physical fader no longer matches the value: it has to take over again.

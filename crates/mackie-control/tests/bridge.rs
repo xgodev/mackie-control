@@ -5,7 +5,7 @@ use crate::common;
 use std::sync::{Arc, Mutex};
 
 use common::*;
-use mackie_control::bridge::{Bridge, BLINKS, STEP};
+use mackie_control::bridge::{absent_banks, Bridge, BLINKS, STEP};
 use mackie_control::profile::parse_str;
 use mackie_control::protocol::{self as p, fader_position, Button, Out};
 
@@ -807,50 +807,71 @@ fn a_fader_whose_gear_stops_answering_does_not_panic() {
 }
 
 const PEDAL_PROFILE: &str = "banks:
-  - {name: UC, faders: {1: {driver: fake, target: main}}}
-  - {name: MK-300, driver: mk300, faders: {1: {driver: fake, target: main}}}
   - {name: Mac, faders: {1: {driver: fake, target: main}}}
+  - {name: UC, driver: hd8, faders: {1: {driver: fake, target: main}}}
+  - {name: JoVee, driver: jovee, faders: {1: {driver: fake, target: main}}}
+  - {name: MK-300, driver: mk300, faders: {1: {driver: fake, target: main}}}
 ";
 
-fn ports(names: &[&str]) -> Vec<String> {
-    names.iter().map(|n| n.to_string()).collect()
+/// The bridge on PEDAL_PROFILE with these MIDI ports listed and JoVee answering or not.
+fn on(ports: &[&str], jovee: bool) -> Bridge {
+    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
+    seen(&mut b, ports, jovee);
+    b
+}
+
+fn seen(b: &mut Bridge, ports: &[&str], jovee: bool) {
+    let ports: Vec<String> = ports.iter().map(|n| n.to_string()).collect();
+    let off = absent_banks(&b.profile, &ports, &mut |name| (name == "jovee").then_some(jovee));
+    b.set_absent(off);
+}
+
+fn names(b: &Bridge) -> Vec<String> {
+    b.visible().iter().map(|&i| b.profile.banks[i].name.clone()).collect()
 }
 
 #[test]
-fn the_arrows_skip_the_bank_of_an_unplugged_pedal() {
-    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
-    b.seen_ports(&ports(&["SMC-Mixer"]));
-    b.step_bank(1);
-    assert_eq!(b.base().name, "Mac");
-    b.step_bank(-1);
-    assert_eq!(b.base().name, "UC");
+fn with_everything_off_only_the_mac_shows() {
+    let b = on(&["SMC-Mixer Bluetooth"], false);
+    assert_eq!(names(&b), ["Mac"]);
 }
 
 #[test]
-fn a_plugged_pedal_has_its_bank_back() {
-    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
-    b.seen_ports(&ports(&["SMC-Mixer"]));
-    b.seen_ports(&ports(&["SMC-Mixer", "USB Composite Device"]));
+fn each_device_shows_while_it_is_on() {
+    let b = on(&["Quantum HD 8 MIDI", "USB Composite Device"], true);
+    assert_eq!(names(&b), ["Mac", "UC", "JoVee", "MK-300"]);
+}
+
+#[test]
+fn the_arrows_walk_past_a_device_that_is_off() {
+    let mut b = on(&["USB Composite Device"], false);
     b.step_bank(1);
     assert_eq!(b.base().name, "MK-300");
+    b.step_bank(-1);
+    assert_eq!(b.base().name, "Mac");
 }
 
 #[test]
-fn unplugging_the_pedal_leaves_its_bank() {
-    let (mut b, _) = bridge(PEDAL_PROFILE, &Fake::new());
-    b.seen_ports(&ports(&["USB Composite Device"]));
+fn turning_off_the_device_on_screen_leaves_its_bank() {
+    let mut b = on(&["Quantum HD 8 MIDI"], true);
     b.step_bank(1);
-    b.seen_ports(&ports(&["SMC-Mixer"]));
+    b.step_bank(1);
+    assert_eq!(b.base().name, "JoVee");
+    seen(&mut b, &["Quantum HD 8 MIDI"], false);
     assert_eq!(b.base().name, "UC");
 }
 
 #[test]
-fn an_unplugged_pedal_at_the_end_holds_the_arrow() {
-    let (mut b, _) = bridge(
-        "banks: [{name: UC, faders: {}}, {name: AMPERO, driver: ampero2, faders: {1: {driver: fake, target: main}}}]",
-        &Fake::new(),
-    );
-    b.seen_ports(&ports(&[]));
+fn an_off_device_at_the_end_holds_the_arrow() {
+    let mut b = on(&[], false);
     b.step_bank(1);
-    assert_eq!(b.base().name, "UC");
+    assert_eq!(b.base().name, "Mac");
+}
+
+#[test]
+fn the_panel_picks_among_the_banks_on_show() {
+    let mut b = on(&["USB Composite Device"], false);
+    b.apply(mackie_view::Command::Bank(1));
+    assert_eq!(b.base().name, "MK-300");
+    assert_eq!(b.facts().visible, [0, 3]);
 }

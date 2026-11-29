@@ -26,6 +26,8 @@ pub struct Facts {
     /// Targets muted by zeroing them, because they have no mute parameter.
     pub zeroed: Vec<String>,
     pub scene: Option<usize>,
+    /// The banks on show, as profile indexes: a device that is off has no tab. Empty: all of them.
+    pub visible: Vec<usize>,
 }
 
 pub type Drivers = HashMap<String, Box<dyn Driver>>;
@@ -47,6 +49,8 @@ fn read(dest: &Destination, drivers: &mut Drivers, factory: &mut Factory) -> Opt
 /// The facts plus every value the panel shows. Asks the gear, so it runs off the MIDI thread.
 pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory: &mut Factory) -> Snapshot {
     let bank = profile.bank(facts.bank as i64);
+    let shown: Vec<usize> =
+        if facts.visible.is_empty() { (0..profile.banks.len()).collect() } else { facts.visible.clone() };
     let strips = facts
         .faders
         .iter()
@@ -91,8 +95,8 @@ pub fn snapshot(profile: &Profile, facts: &Facts, drivers: &mut Drivers, factory
         bank.scenes.clone()
     };
     Snapshot {
-        banks: profile.banks.iter().map(|b| b.name.clone()).collect(),
-        bank: facts.bank,
+        banks: shown.iter().filter_map(|&i| profile.banks.get(i)).map(|b| b.name.clone()).collect(),
+        bank: shown.iter().position(|&i| i == facts.bank).unwrap_or(0),
         scenes,
         scene: facts.scene,
         strips,

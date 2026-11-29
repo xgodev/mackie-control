@@ -247,6 +247,15 @@ impl Driver for OpenRig {
         "openrig"
     }
 
+    /// JoVee is there when it answers: the mixer read on the open session, else a fresh connect.
+    fn present(&mut self) -> Option<bool> {
+        if self.ready && strips(self.cli.as_mut()).is_ok() {
+            return Some(true);
+        }
+        self.ready = self.cli.connect().is_ok();
+        Some(self.ready)
+    }
+
     fn scenes(&mut self) -> Result<Vec<String>> {
         Ok(SCENES.iter().map(|(n, _)| n.to_string()).collect())
     }

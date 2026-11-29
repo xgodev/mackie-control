@@ -182,24 +182,17 @@ impl Bridge {
         }
     }
 
-    /// The MIDI ports present now. A bank whose `driver:` needs a port that is not among them leaves the
-    /// surface until it is back -- a pedal that is off is not a bank (2026-11-28, issue #6). Standing on
-    /// such a bank moves to the nearest one still there, the one before it first.
-    pub fn seen_ports(&mut self, names: &[String]) {
-        let absent: HashSet<usize> = (self.profile.banks.iter().enumerate())
-            .filter(|(_, b)| {
-                let hint = b.driver.as_deref().and_then(drivers::port_hint);
-                hint.is_some_and(|h| !names.iter().any(|n| n.contains(h)))
-            })
-            .map(|(i, _)| i)
-            .collect();
+    /// Banks whose device is off now (see [`absent_banks`]) leave the surface and the panel until it is
+    /// back -- only what is on shows (2026-11-28, issue #6). Standing on such a bank moves to the nearest
+    /// one still there, the one before it first.
+    pub fn set_absent(&mut self, absent: HashSet<usize>) {
         if absent == self.absent {
             return;
         }
         for (i, bank) in self.profile.banks.iter().enumerate() {
             match (self.absent.contains(&i), absent.contains(&i)) {
-                (false, true) => (self.log)(&format!("** {}: unplugged, bank hidden", bank.name)),
-                (true, false) => (self.log)(&format!("** {}: plugged in, bank back", bank.name)),
+                (false, true) => (self.log)(&format!("** {}: off, bank hidden", bank.name)),
+                (true, false) => (self.log)(&format!("** {}: on, bank back", bank.name)),
                 _ => {}
             }
         }
@@ -210,7 +203,14 @@ impl Bridge {
             if let Some(i) = before.or_else(|| (self.bank_index + 1..len).find(|i| !self.absent.contains(i))) {
                 self.select_bank(i);
             }
+        } else {
+            self.push_state();
         }
+    }
+
+    /// The banks on show, as indexes into the profile: what the panel lists and the lamps count.
+    pub fn visible(&self) -> Vec<usize> {
+        (0..self.profile.banks.len()).filter(|i| !self.absent.contains(i)).collect()
     }
 
     // -- scenes --------------------------------------------------------------------------------------
@@ -340,8 +340,10 @@ impl Bridge {
         self.flash_bank();
     }
 
+    /// The number shown counts only the banks on show: the first one is always the first lamp.
     pub fn flash_bank(&mut self) {
-        self.flash_number(self.bank_index, protocol::REC);
+        let n = self.visible().iter().position(|&i| i == self.bank_index).unwrap_or(self.bank_index);
+        self.flash_number(n, protocol::REC);
     }
 
     /// Show a number as a grid, then get out of the way.
@@ -387,4 +389,27 @@ impl Bridge {
             self.finish_flash();
         }
     }
+}
+
+/// The banks whose device is off: one with a MIDI port ([`drivers::port_hint`]) that is not among `ports`,
+/// or one whose driver says it is not there. A bank's device is its `driver:`, else its faders' most common.
+pub fn absent_banks(
+    profile: &Profile,
+    ports: &[String],
+    present: &mut dyn FnMut(&str) -> Option<bool>,
+) -> HashSet<usize> {
+    let mut asked: HashMap<String, bool> = HashMap::new();
+    (profile.banks.iter().enumerate())
+        .filter(|(_, b)| {
+            let Some(name) = b.driver.clone().or_else(|| most_common(b.faders.values().map(|d| d.driver.as_str())))
+            else {
+                return false;
+            };
+            if let Some(hint) = drivers::port_hint(&name) {
+                return !ports.iter().any(|p| p.contains(hint));
+            }
+            !*asked.entry(name.clone()).or_insert_with(|| present(&name) != Some(false))
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
