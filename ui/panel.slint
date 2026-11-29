@@ -117,7 +117,8 @@ export component Panel inherits Window {
     background: transparent;
     default-font-family: Neon.body;
     default-font-size: 18px;
-    width: max(520px, root.strips.length * 84px + 40px);
+    // Wide enough for the faders and for every bank tab plus the gear button (#9).
+    width: max(520px, root.strips.length * 84px + 40px, header.preferred-width);
 
     forward-focus: keys;
     keys := FocusScope {
@@ -141,7 +142,7 @@ export component Panel inherits Window {
         Rectangle {
             height: 60px;
             background: Neon.hdr;
-            HorizontalLayout {
+            header := HorizontalLayout {
                 padding-left: 20px;
                 padding-right: 8px;
                 spacing: 14px;
