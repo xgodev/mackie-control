@@ -133,3 +133,11 @@ sees (screens, mockups, docs, log lines) says JoVee; `openrig` survives only as 
 old driver/file name in the code until it is renamed.
 **Why:** (2026-11-28) the GUI mockup showed an "OpenRig" tab: "openrig nao existe
 mais.. ja disse".
+
+## JoVee is reached over gRPC, never MCP
+The JoVee driver talks to `jovee.v1.Jovee` over gRPC (port 4124 + 10 per app;
+`Read { mixer_state }`, `Dispatch` of the untagged command JSON such as
+`{"SetMixerFader": {...}}`). MCP is JoVee's door for AI agents, not for
+connecting systems: no driver here may use it.
+**Why:** (2026-11-30) the driver shipped on MCP: "MCP é para IA e nao para
+conectar sistemas", "a gente tem o grpc".

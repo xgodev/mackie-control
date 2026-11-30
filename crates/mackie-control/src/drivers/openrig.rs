@@ -1,30 +1,28 @@
-//! Responsibility: drives OpenRig through its MCP server.
-//! JoVee, through the MCP server of whichever JoVee app is open (see [`URLS`]).
+//! Responsibility: drives JoVee's global mixer over JoVee's gRPC API, through whichever JoVee app is open
+//! (see [`ADDRS`]).
 //!
-//! A fader here is one strip of OpenRig's global mixer -- the level OpenRig sends to an output (FRFR,
+//! A fader here is one strip of JoVee's global mixer -- the level JoVee sends to an output (FRFR,
 //! SYN-5050, ...) or takes from an input. With the HD 8 mixer in Bypass the HD 8's own aux buses ignore
 //! writes, so this is where those levels are set (docs/openrig-bank/README.md).
 //!
-//! Wire format, measured 2026-09-30 against OpenRig's rmcp 1.7.0 server: streamable HTTP. A POST of
-//! `initialize` answers `text/event-stream` with a `mcp-session-id` header; every later request carries
-//! that header, and a request before `initialize` is refused with 422. Answers come as SSE `data:` lines
-//! holding the JSON-RPC response.
+//! Transport: gRPC, service `jovee.v1.Jovee` (`proto/jovee/v1/jovee.proto` in xgodev/jovee). The mixer is
+//! read with `Read { mixer_state }`, whose payload is the JSON `{"strips": [...]}`; a strip is changed with
+//! `Dispatch` of a command JSON, `{"SetMixerFader": {"strip", "gain_db"}}` or
+//! `{"SetMixerMute": {"strip", "muted"}}` (JoVee's `Command` is untagged: the leaf variant alone, measured
+//! 2026-11-30). JoVee's MCP server is for AI agents, not for
+//! connecting systems, so the bridge does not use it (2026-11-30).
 //!
 //! The strips change with every project and chain opened, so the driver's bank is live: its two scenes,
-//! OUT and IN, take their faders from `jovee://mixer` while the bridge runs, in the order OpenRig lists
-//! them, and address each strip by its id. Nothing about them is written in a profile.
+//! OUT and IN, take their faders from the mixer while the bridge runs, in the order JoVee lists them, and
+//! address each strip by its id. Nothing about them is written in a profile.
 //!
-//! Targets name a strip the way `jovee://mixer` lists it: the full id (`out:24,25@coreaudio:...`), the
-//! full name, or the start of the name ("FRFR" matches "FRFR (ADAT out 11/12)"). A name that matches more
-//! than one strip is refused rather than guessed. `mute:FRFR` is that strip's mute: it reads 1.0 / 0.0 and
+//! Targets name a strip the way the mixer lists it: the full id (`out:24,25@coreaudio:...`), the full
+//! name, or the start of the name ("FRFR" matches "FRFR (ADAT out 11/12)"). A name that matches more than
+//! one strip is refused rather than guessed. `mute:FRFR` is that strip's mute: it reads 1.0 / 0.0 and
 //! toggles, which is how the bridge asks for a mute lamp.
 //!
-//! Transport: MCP, because it is what OpenRig serves today; its gRPC adapter (`crates/adapter-server`) is
-//! still a placeholder (2026-09-30). Everything wire-specific lives behind [`Mcp`], so a gRPC client
-//! replaces [`Http`] only.
-//!
-//! Fader travel is linear in dB over OpenRig's own range, -60..+12 dB (the bottom is silence, as in
-//! OpenRig); unity sits at 5/6 of the travel.
+//! Fader travel is linear in dB over JoVee's own range, -60..+12 dB (the bottom is silence, as in JoVee);
+//! unity sits at 5/6 of the travel.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,18 +32,17 @@ use serde_json::{json, Value};
 
 use super::{Driver, LiveFader, Result, Unsupported};
 
-/// Where each JoVee app serves MCP: Rig, Studio, Jam, Live, Tone, Lut -- 4123 plus 10 per app, from JoVee's
+/// Where each JoVee app serves gRPC: Rig, Studio, Jam, Live, Tone, Lut -- 4124 plus 10 per app, from JoVee's
 /// `AppIdentity::listen_on` (read 2026-11-30). The mixer is one for every app, so the bridge talks to
-/// whichever app is open and serves `jovee://mixer`; the Tone answers MCP but refuses that read.
-pub const URLS: [&str; 6] = [
-    "http://127.0.0.1:4123",
-    "http://127.0.0.1:4133",
-    "http://127.0.0.1:4143",
-    "http://127.0.0.1:4153",
-    "http://127.0.0.1:4163",
-    "http://127.0.0.1:4173",
+/// whichever app is open and answers the mixer read; the Tone refuses that read.
+pub const ADDRS: [&str; 6] = [
+    "http://127.0.0.1:4124",
+    "http://127.0.0.1:4134",
+    "http://127.0.0.1:4144",
+    "http://127.0.0.1:4154",
+    "http://127.0.0.1:4164",
+    "http://127.0.0.1:4174",
 ];
-pub const MIXER: &str = "jovee://mixer";
 pub const MIN_DB: f64 = -60.0;
 pub const MAX_DB: f64 = 12.0;
 pub const TIMEOUT: Duration = Duration::from_secs(2);
@@ -59,121 +56,151 @@ pub fn from_db(db: f64) -> f64 {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum McpError {
-    /// The server answered, and said no.
+pub enum RemoteError {
+    /// The app answered, and said no.
     Refused(String),
-    /// The server could not be reached, or the session is gone.
+    /// The app could not be reached.
     Down(String),
 }
 
-/// What the driver needs from OpenRig's MCP server.
-pub trait Mcp: Send {
-    fn connect(&mut self) -> std::result::Result<(), McpError>;
-    fn resource(&mut self, uri: &str) -> std::result::Result<Value, McpError>;
-    fn call(&mut self, tool: &str, args: Value) -> std::result::Result<Value, McpError>;
+/// What the driver needs from a JoVee app.
+pub trait Remote: Send {
+    fn connect(&mut self) -> std::result::Result<(), RemoteError>;
+    /// The global mixer, `{"strips": [...]}`.
+    fn mixer(&mut self) -> std::result::Result<Value, RemoteError>;
+    /// One command, as JoVee's command JSON; answers the events it produced.
+    fn dispatch(&mut self, command: Value) -> std::result::Result<Vec<Value>, RemoteError>;
 }
 
-/// A minimal MCP client over streamable HTTP.
-pub struct Http {
-    url: String,
+mod wire {
+    //! The few messages of `jovee.v1` the bridge uses, by hand: tags as in `proto/jovee/v1/jovee.proto`.
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct CommandRequest {
+        #[prost(string, tag = "1")]
+        pub command_json: String,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct CommandReply {
+        #[prost(string, repeated, tag = "1")]
+        pub events_json: Vec<String>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Empty {}
+
+    /// `ReadRequest`'s `oneof kind`, with only the one case the bridge sends.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct ReadRequest {
+        #[prost(message, optional, tag = "26")]
+        pub mixer_state: Option<Empty>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct ReadReply {
+        #[prost(string, tag = "1")]
+        pub payload: String,
+    }
+}
+
+/// A blocking gRPC client of one JoVee app.
+pub struct Grpc {
+    addr: String,
     timeout: Duration,
-    session: Option<String>,
-    id: u64,
+    rt: tokio::runtime::Runtime,
+    chan: Option<tonic::transport::Channel>,
 }
 
-impl Http {
-    pub fn new(url: &str, timeout: Duration) -> Self {
-        Http { url: url.into(), timeout, session: None, id: 0 }
+impl Grpc {
+    pub fn new(addr: &str, timeout: Duration) -> Self {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a tokio runtime");
+        Grpc { addr: addr.into(), timeout, rt, chan: None }
     }
 
-    fn post(&mut self, body: &Value) -> std::result::Result<String, McpError> {
-        let mut req = ureq::post(&self.url)
-            .timeout(self.timeout)
-            .set("Content-Type", "application/json")
-            .set("Accept", "application/json, text/event-stream");
-        if let Some(s) = &self.session {
-            req = req.set("mcp-session-id", s);
-        }
-        let r = req.send_string(&body.to_string()).map_err(|e| McpError::Down(e.to_string()))?;
-        if let Some(s) = r.header("mcp-session-id") {
-            self.session = Some(s.to_string());
-        }
-        r.into_string().map_err(|e| McpError::Down(e.to_string()))
-    }
-
-    fn rpc(&mut self, method: &str, params: Value) -> std::result::Result<Value, McpError> {
-        self.id += 1;
-        let text = self.post(&json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params}))?;
-        for line in text.lines() {
-            let line = line.strip_prefix("data:").unwrap_or(line).trim();
-            if !line.starts_with('{') {
-                continue;
+    fn unary<Q, R>(&mut self, path: &'static str, request: Q) -> std::result::Result<R, RemoteError>
+    where
+        Q: prost::Message + Send + Sync + 'static,
+        R: prost::Message + Default + Send + Sync + 'static,
+    {
+        let chan = self.chan.clone().ok_or_else(|| RemoteError::Down(format!("{}: not connected", self.addr)))?;
+        let addr = self.addr.clone();
+        let result = self.rt.block_on(async move {
+            let mut grpc = tonic::client::Grpc::new(chan);
+            grpc.ready().await.map_err(|e| tonic::Status::unavailable(e.to_string()))?;
+            let codec = tonic::codec::ProstCodec::<Q, R>::default();
+            let path = tonic::codegen::http::uri::PathAndQuery::from_static(path);
+            grpc.unary(tonic::Request::new(request), path, codec).await
+        });
+        match result {
+            Ok(reply) => Ok(reply.into_inner()),
+            Err(s) => {
+                let msg = format!("{addr}: {}", s.message());
+                match s.code() {
+                    tonic::Code::Unavailable | tonic::Code::DeadlineExceeded | tonic::Code::Unknown => {
+                        self.chan = None;
+                        Err(RemoteError::Down(msg))
+                    }
+                    _ => Err(RemoteError::Refused(msg)),
+                }
             }
-            let msg: Value = serde_json::from_str(line).map_err(|e| McpError::Down(e.to_string()))?;
-            if msg.get("id").and_then(Value::as_u64) != Some(self.id) {
-                continue;
-            }
-            if let Some(err) = msg.get("error") {
-                let text = err.get("message").and_then(Value::as_str).map_or_else(|| err.to_string(), Into::into);
-                return Err(McpError::Refused(text));
-            }
-            return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
         }
-        Err(McpError::Down(format!("no answer to {method}")))
     }
 }
 
-impl Mcp for Http {
-    fn connect(&mut self) -> std::result::Result<(), McpError> {
-        self.session = None;
-        self.rpc(
-            "initialize",
-            json!({"protocolVersion": "2025-03-26", "capabilities": {},
-                   "clientInfo": {"name": "mackie-control", "version": "0"}}),
-        )?;
-        self.post(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).map(drop)
+impl Remote for Grpc {
+    fn connect(&mut self) -> std::result::Result<(), RemoteError> {
+        let endpoint = tonic::transport::Endpoint::from_shared(self.addr.clone())
+            .map_err(|e| RemoteError::Down(e.to_string()))?
+            .connect_timeout(self.timeout)
+            .timeout(self.timeout);
+        let chan =
+            self.rt.block_on(endpoint.connect()).map_err(|e| RemoteError::Down(format!("{}: {e}", self.addr)))?;
+        self.chan = Some(chan);
+        Ok(())
     }
 
-    fn resource(&mut self, uri: &str) -> std::result::Result<Value, McpError> {
-        let result = self.rpc("resources/read", json!({"uri": uri}))?;
-        let text = result["contents"][0]["text"].as_str().ok_or_else(|| McpError::Down(format!("{uri}: no text")))?;
-        serde_json::from_str(text).map_err(|e| McpError::Down(e.to_string()))
+    fn mixer(&mut self) -> std::result::Result<Value, RemoteError> {
+        let request = wire::ReadRequest { mixer_state: Some(wire::Empty {}) };
+        let reply: wire::ReadReply = self.unary("/jovee.v1.Jovee/Read", request)?;
+        serde_json::from_str(&reply.payload).map_err(|e| RemoteError::Down(format!("{}: {e}", self.addr)))
     }
 
-    fn call(&mut self, tool: &str, args: Value) -> std::result::Result<Value, McpError> {
-        let result = self.rpc("tools/call", json!({"name": tool, "arguments": args}))?;
-        if result.get("isError").and_then(Value::as_bool).unwrap_or(false) {
-            let text: Vec<&str> = result["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|c| c.get("text").and_then(Value::as_str).unwrap_or(""))
-                .collect();
-            let text = text.join(" ");
-            return Err(McpError::Refused(if text.is_empty() { format!("{tool} refused") } else { text }));
-        }
-        Ok(result)
+    fn dispatch(&mut self, command: Value) -> std::result::Result<Vec<Value>, RemoteError> {
+        let request = wire::CommandRequest { command_json: command.to_string() };
+        let reply: wire::CommandReply = self.unary("/jovee.v1.Jovee/Dispatch", request)?;
+        Ok(reply.events_json.iter().filter_map(|e| serde_json::from_str(e).ok()).collect())
     }
+}
+
+/// `SetMixerFader`, as JoVee's command JSON.
+pub fn set_fader(strip: &str, gain_db: f64) -> Value {
+    json!({"SetMixerFader": {"strip": strip, "gain_db": gain_db}})
+}
+
+/// `SetMixerMute`, as JoVee's command JSON.
+pub fn set_mute(strip: &str, muted: bool) -> Value {
+    json!({"SetMixerMute": {"strip": strip, "muted": muted}})
 }
 
 /// The first of several servers that serves the mixer, chosen again on every connect: the app that was open
 /// may close and another open.
 pub struct AnyOf {
-    clients: Vec<Box<dyn Mcp>>,
+    clients: Vec<Box<dyn Remote>>,
     at: usize,
 }
 
 impl AnyOf {
-    pub fn new(clients: Vec<Box<dyn Mcp>>) -> Self {
+    pub fn new(clients: Vec<Box<dyn Remote>>) -> Self {
         AnyOf { clients, at: 0 }
     }
 }
 
-impl Mcp for AnyOf {
-    fn connect(&mut self) -> std::result::Result<(), McpError> {
-        let mut last = McpError::Down("no JoVee app to ask".into());
+impl Remote for AnyOf {
+    fn connect(&mut self) -> std::result::Result<(), RemoteError> {
+        let mut last = RemoteError::Down("no JoVee app to ask".into());
         for (i, c) in self.clients.iter_mut().enumerate() {
-            match c.connect().and_then(|()| c.resource(MIXER)) {
+            match c.connect().and_then(|()| c.mixer()) {
                 Ok(_) => {
                     self.at = i;
                     return Ok(());
@@ -181,29 +208,29 @@ impl Mcp for AnyOf {
                 Err(e) => last = e,
             }
         }
-        Err(McpError::Down(match last {
-            McpError::Down(e) | McpError::Refused(e) => e,
+        Err(RemoteError::Down(match last {
+            RemoteError::Down(e) | RemoteError::Refused(e) => e,
         }))
     }
 
-    fn resource(&mut self, uri: &str) -> std::result::Result<Value, McpError> {
-        self.clients[self.at].resource(uri)
+    fn mixer(&mut self) -> std::result::Result<Value, RemoteError> {
+        self.clients[self.at].mixer()
     }
 
-    fn call(&mut self, tool: &str, args: Value) -> std::result::Result<Value, McpError> {
-        self.clients[self.at].call(tool, args)
+    fn dispatch(&mut self, command: Value) -> std::result::Result<Vec<Value>, RemoteError> {
+        self.clients[self.at].dispatch(command)
     }
 }
 
 /// Why an operation failed: the server, or the driver itself.
 enum Failure {
-    Mcp(McpError),
+    Remote(RemoteError),
     Driver(Unsupported),
 }
 
-impl From<McpError> for Failure {
-    fn from(e: McpError) -> Self {
-        Failure::Mcp(e)
+impl From<RemoteError> for Failure {
+    fn from(e: RemoteError) -> Self {
+        Failure::Remote(e)
     }
 }
 
@@ -213,11 +240,11 @@ type Op<T> = std::result::Result<T, Failure>;
 pub const SCENES: [(&str, &str); 2] = [("OUT", "output"), ("IN", "input")];
 
 pub struct OpenRig {
-    cli: Box<dyn Mcp>,
+    cli: Box<dyn Remote>,
     ready: bool,
     /// Which of SCENES the faders show.
     pub view: usize,
-    /// The mixer as last read, and when. Every MCP round trip to JoVee Studio takes ~33 ms (measured
+    /// The mixer as last read, and when. Every round trip to JoVee Studio took ~33 ms over MCP (measured
     /// 2026-11-30), and a bank change asks for 16 values: one read serves them all.
     cache: Option<(Instant, Vec<Value>)>,
     ttl: Duration,
@@ -237,17 +264,17 @@ impl OpenRig {
     }
 
     /// A client already connected (the tests): every read asks, every write waits.
-    pub fn with(cli: Box<dyn Mcp>) -> Self {
+    pub fn with(cli: Box<dyn Remote>) -> Self {
         OpenRig::cached(cli, Duration::ZERO)
     }
 
     /// A client already connected whose mixer read is trusted for `ttl`.
-    pub fn cached(cli: Box<dyn Mcp>, ttl: Duration) -> Self {
+    pub fn cached(cli: Box<dyn Remote>, ttl: Duration) -> Self {
         OpenRig { cli, ready: true, view: 0, cache: None, ttl, writer: None }
     }
 
     /// Writes through `writer` from a thread, as the bridge does (the tests).
-    pub fn writing_from(cli: Box<dyn Mcp>, writer: Box<dyn Mcp>) -> Self {
+    pub fn writing_from(cli: Box<dyn Remote>, writer: Box<dyn Remote>) -> Self {
         let (tx, rx) = channel();
         std::thread::spawn(move || write_from(writer, rx));
         OpenRig { writer: Some(tx), ..OpenRig::with(cli) }
@@ -274,14 +301,14 @@ impl OpenRig {
         }
     }
 
-    /// Connect on first use -- OpenRig may start after the bridge -- and reconnect once when the session is
-    /// gone (OpenRig restarted). A refused command or an unreachable server is Unsupported, never a crash.
-    fn retry<T>(&mut self, mut operation: impl FnMut(&mut dyn Mcp) -> Op<T>) -> Result<T> {
+    /// Connect on first use -- JoVee may start after the bridge -- and reconnect once when the session is
+    /// gone (JoVee restarted). A refused command or an unreachable server is Unsupported, never a crash.
+    fn retry<T>(&mut self, mut operation: impl FnMut(&mut dyn Remote) -> Op<T>) -> Result<T> {
         for attempt in 1..=2 {
             let result = if self.ready {
                 operation(self.cli.as_mut())
             } else {
-                self.cli.connect().map_err(Failure::Mcp).and_then(|()| {
+                self.cli.connect().map_err(Failure::Remote).and_then(|()| {
                     self.ready = true;
                     operation(self.cli.as_mut())
                 })
@@ -289,8 +316,8 @@ impl OpenRig {
             match result {
                 Ok(v) => return Ok(v),
                 Err(Failure::Driver(u)) => return Err(u),
-                Err(Failure::Mcp(McpError::Refused(e))) => return Err(Unsupported(format!("openrig: {e}"))),
-                Err(Failure::Mcp(McpError::Down(e))) => {
+                Err(Failure::Remote(RemoteError::Refused(e))) => return Err(Unsupported(format!("openrig: {e}"))),
+                Err(Failure::Remote(RemoteError::Down(e))) => {
                     self.ready = false;
                     if attempt == 2 {
                         return Err(Unsupported(format!("openrig: no JoVee app serves the mixer ({e})")));
@@ -308,8 +335,8 @@ impl Default for OpenRig {
     }
 }
 
-fn strips(c: &mut dyn Mcp) -> Op<Vec<Value>> {
-    let mixer = c.resource(MIXER)?;
+fn strips(c: &mut dyn Remote) -> Op<Vec<Value>> {
+    let mixer = c.mixer()?;
     Ok(mixer.get("strips").and_then(Value::as_array).cloned().unwrap_or_default())
 }
 
@@ -317,13 +344,13 @@ fn text<'a>(s: &'a Value, key: &str) -> &'a str {
     s.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn any_app() -> Box<dyn Mcp> {
-    Box::new(AnyOf::new(URLS.iter().map(|u| Box::new(Http::new(u, TIMEOUT)) as Box<dyn Mcp>).collect()))
+fn any_app() -> Box<dyn Remote> {
+    Box::new(AnyOf::new(ADDRS.iter().map(|a| Box::new(Grpc::new(a, TIMEOUT)) as Box<dyn Remote>).collect()))
 }
 
 /// The writer thread: waits for a write, takes every other one queued behind it, and sends only the last
 /// value of each strip.
-fn write_from(mut cli: Box<dyn Mcp>, rx: Receiver<(String, f64)>) {
+fn write_from(mut cli: Box<dyn Remote>, rx: Receiver<(String, f64)>) {
     let mut ready = false;
     while let Ok(first) = rx.recv() {
         let mut latest: Vec<(String, f64)> = vec![first];
@@ -338,13 +365,13 @@ fn write_from(mut cli: Box<dyn Mcp>, rx: Receiver<(String, f64)>) {
                 if !ready {
                     ready = cli.connect().is_ok();
                 }
-                match cli.call("set_mixer_fader", json!({"strip": id, "gain_db": db})) {
+                match cli.dispatch(set_fader(&id, db)) {
                     Ok(_) => break,
-                    Err(McpError::Refused(e)) => {
+                    Err(RemoteError::Refused(e)) => {
                         eprintln!("  !! openrig: {id}: {e}");
                         break;
                     }
-                    Err(McpError::Down(e)) => {
+                    Err(RemoteError::Down(e)) => {
                         if !ready {
                             eprintln!("  !! openrig: {id}: {e}");
                             break;
@@ -377,7 +404,7 @@ fn strip(strips: &[Value], target: &str) -> Op<Value> {
 fn one(strips: &[Value], target: &str) -> Result<Value> {
     strip(strips, target).map_err(|f| match f {
         Failure::Driver(u) => u,
-        Failure::Mcp(McpError::Down(e) | McpError::Refused(e)) => Unsupported(format!("openrig: {e}")),
+        Failure::Remote(RemoteError::Down(e) | RemoteError::Refused(e)) => Unsupported(format!("openrig: {e}")),
     })
 }
 
@@ -454,9 +481,7 @@ impl Driver for OpenRig {
         let db = to_db(value);
         match &self.writer {
             Some(w) => drop(w.send((id.clone(), db))),
-            None => self
-                .retry(|c| c.call("set_mixer_fader", json!({"strip": id, "gain_db": db})).map_err(Into::into))
-                .map(drop)?,
+            None => self.retry(|c| c.dispatch(set_fader(&id, db)).map_err(Into::into)).map(drop)?,
         }
         self.remember(&id, "gain_db", json!(db));
         Ok(())
@@ -466,7 +491,7 @@ impl Driver for OpenRig {
         let target = target.strip_prefix("mute:").unwrap_or(target);
         let s = one(&self.mixer()?, target)?;
         let (id, now) = (text(&s, "id").to_string(), !muted(&s));
-        self.retry(|c| c.call("set_mixer_mute", json!({"strip": id, "muted": now})).map_err(Into::into))?;
+        self.retry(|c| c.dispatch(set_mute(&id, now)).map_err(Into::into))?;
         self.remember(&id, "muted", json!(now));
         Ok(now)
     }

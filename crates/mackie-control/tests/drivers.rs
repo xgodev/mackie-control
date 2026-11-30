@@ -9,7 +9,7 @@ use mackie_control::defaults::expand;
 use mackie_control::drivers::hd8::{self, Client, Hd8};
 use mackie_control::drivers::mac::{AppVolume, MacVolume};
 use mackie_control::drivers::media::{Media, MediaKey};
-use mackie_control::drivers::openrig::{from_db, to_db, AnyOf, Mcp, McpError, OpenRig};
+use mackie_control::drivers::openrig::{from_db, to_db, AnyOf, OpenRig, Remote, RemoteError};
 use mackie_control::drivers::pedal::{Ampero2, AmperoClient, Mk300, Mk300Client};
 use mackie_control::drivers::{self, Driver, LiveFader};
 use mackie_control::profile::parse_str;
@@ -880,9 +880,9 @@ struct Rig {
 }
 
 #[derive(Clone)]
-struct FakeMcp(Arc<Mutex<Rig>>);
+struct FakeJovee(Arc<Mutex<Rig>>);
 
-impl FakeMcp {
+impl FakeJovee {
     fn new(server: Server) -> Self {
         let strips = vec![
             json!({"id": "out:24,25@hd8", "name": "FRFR (ADAT out 11/12)", "gain_db": -16.3, "muted": true}),
@@ -890,12 +890,18 @@ impl FakeMcp {
             json!({"id": "out:8,9@hd8", "name": "SYN-2 FX RETURN L/R (Out 9/10)", "gain_db": 0.0, "muted": false}),
             json!({"id": "out:2@hd8", "name": "SYN-2 INST IN (Out 3)", "gain_db": 0.0, "muted": false}),
         ];
-        FakeMcp(Arc::new(Mutex::new(Rig { strips, connects: 0, reads: 0, alive: server != Server::Restarted, server })))
+        FakeJovee(Arc::new(Mutex::new(Rig {
+            strips,
+            connects: 0,
+            reads: 0,
+            alive: server != Server::Restarted,
+            server,
+        })))
     }
 
     /// Every strip an output, plus one input.
     fn with_directions() -> Self {
-        let mcp = FakeMcp::new(Server::Up);
+        let mcp = FakeJovee::new(Server::Up);
         {
             let mut r = mcp.rig();
             for s in r.strips.iter_mut() {
@@ -917,41 +923,41 @@ impl FakeMcp {
     }
 }
 
-impl Mcp for FakeMcp {
-    fn connect(&mut self) -> Result<(), McpError> {
+impl Remote for FakeJovee {
+    fn connect(&mut self) -> Result<(), RemoteError> {
         let mut r = self.rig();
         if r.server == Server::Down {
-            return Err(McpError::Down("connection refused".into()));
+            return Err(RemoteError::Down("connection refused".into()));
         }
         r.connects += 1;
         r.alive = true;
         Ok(())
     }
 
-    fn resource(&mut self, uri: &str) -> Result<Value, McpError> {
-        // OpenRig became JoVee Studio and its resources moved to jovee:// (measured 2026-11-02).
-        assert_eq!(uri, "jovee://mixer");
+    fn mixer(&mut self) -> Result<Value, RemoteError> {
         let mut r = self.rig();
         r.reads += 1;
         match r.server {
-            Server::Down => Err(McpError::Down("connection refused".into())),
-            _ if !r.alive => Err(McpError::Down("session expired".into())),
+            Server::Down => Err(RemoteError::Down("connection refused".into())),
+            _ if !r.alive => Err(RemoteError::Down("session expired".into())),
             _ => Ok(json!({"strips": r.strips})),
         }
     }
 
-    fn call(&mut self, tool: &str, args: Value) -> Result<Value, McpError> {
+    fn dispatch(&mut self, command: Value) -> Result<Vec<Value>, RemoteError> {
         let mut r = self.rig();
         if r.server == Server::Refusing {
-            return Err(McpError::Refused("strip not found".into()));
+            return Err(RemoteError::Refused("strip not found".into()));
         }
+        // JoVee's command JSON: the leaf variant alone, {"SetMixerFader": {...}} (its Command is untagged).
+        let (name, args) = command.as_object().and_then(|m| m.iter().next()).expect("a mixer command");
         let s = r.strips.iter_mut().find(|s| s["id"] == args["strip"]).expect("a known strip");
-        match tool {
-            "set_mixer_fader" => s["gain_db"] = json!(args["gain_db"].as_f64().unwrap().clamp(-60.0, 12.0)),
-            "set_mixer_mute" => s["muted"] = args["muted"].clone(),
-            _ => return Err(McpError::Refused(format!("unknown tool {tool}"))),
+        match name.as_str() {
+            "SetMixerFader" => s["gain_db"] = json!(args["gain_db"].as_f64().unwrap().clamp(-60.0, 12.0)),
+            "SetMixerMute" => s["muted"] = args["muted"].clone(),
+            _ => return Err(RemoteError::Refused(format!("unknown command {name}"))),
         }
-        Ok(Value::Null)
+        Ok(Vec::new())
     }
 }
 
@@ -976,7 +982,7 @@ fn fader_travel_is_linear_in_db_over_openrigs_range() {
 
 #[test]
 fn write_reaches_the_strip_named_by_its_prefix_and_reads_back() {
-    let mcp = FakeMcp::new(Server::Up);
+    let mcp = FakeJovee::new(Server::Up);
     let mut d = mcp.driver();
     d.write("FRFR", 5.0 / 6.0).unwrap();
     assert!(approx(mcp.rig().strips[0]["gain_db"].as_f64().unwrap(), 0.0));
@@ -985,13 +991,13 @@ fn write_reaches_the_strip_named_by_its_prefix_and_reads_back() {
 
 #[test]
 fn a_strip_can_be_named_by_its_full_id() {
-    let mut d = FakeMcp::new(Server::Up).driver();
+    let mut d = FakeJovee::new(Server::Up).driver();
     assert!(approx(d.read("out:4,5@hd8").unwrap().unwrap(), from_db(-29.5)));
 }
 
 #[test]
 fn toggle_flips_the_strip_mute_and_reports_it() {
-    let mcp = FakeMcp::new(Server::Up);
+    let mcp = FakeJovee::new(Server::Up);
     let mut d = mcp.driver();
     assert!(!d.toggle("FRFR").unwrap());
     assert_eq!(mcp.rig().strips[0]["muted"], json!(false));
@@ -1000,18 +1006,18 @@ fn toggle_flips_the_strip_mute_and_reports_it() {
 
 #[test]
 fn an_ambiguous_name_is_refused_not_guessed() {
-    let mut d = FakeMcp::new(Server::Up).driver();
+    let mut d = FakeJovee::new(Server::Up).driver();
     assert!(d.write("SYN-2", 0.5).unwrap_err().0.contains("FX RETURN"));
 }
 
 #[test]
 fn an_unknown_strip_is_unsupported() {
-    assert!(FakeMcp::new(Server::Up).driver().read("NOPE").is_err());
+    assert!(FakeJovee::new(Server::Up).driver().read("NOPE").is_err());
 }
 
 #[test]
 fn a_lost_session_reconnects_once_and_the_read_lands() {
-    let mcp = FakeMcp::new(Server::Restarted);
+    let mcp = FakeJovee::new(Server::Restarted);
     let mut d = mcp.driver();
     assert!(approx(d.read("SYN-5050").unwrap().unwrap(), from_db(-29.5)));
     assert_eq!(mcp.rig().connects, 1);
@@ -1019,13 +1025,13 @@ fn a_lost_session_reconnects_once_and_the_read_lands() {
 
 #[test]
 fn openrig_not_running_is_unsupported_not_a_crash() {
-    let mut d = FakeMcp::new(Server::Down).driver();
+    let mut d = FakeJovee::new(Server::Down).driver();
     assert!(d.read("FRFR").unwrap_err().0.contains("no JoVee app serves the mixer"));
 }
 
 #[test]
 fn a_refused_command_is_unsupported() {
-    assert!(FakeMcp::new(Server::Refusing).driver().write("FRFR", 0.5).is_err());
+    assert!(FakeJovee::new(Server::Refusing).driver().write("FRFR", 0.5).is_err());
 }
 
 #[test]
@@ -1035,7 +1041,7 @@ fn the_driver_is_registered() {
 
 #[test]
 fn mute_target_reads_the_mute_the_lamp_needs() {
-    let mut d = FakeMcp::new(Server::Up).driver();
+    let mut d = FakeJovee::new(Server::Up).driver();
     assert_eq!(d.read("mute:FRFR").unwrap(), Some(1.0));
     assert!(!d.toggle("mute:FRFR").unwrap());
     assert_eq!(d.read("mute:FRFR").unwrap(), Some(0.0));
@@ -1043,7 +1049,7 @@ fn mute_target_reads_the_mute_the_lamp_needs() {
 
 #[test]
 fn live_faders_follow_the_strips_openrig_has_now() {
-    let mcp = FakeMcp::with_directions();
+    let mcp = FakeJovee::with_directions();
     let mut d = mcp.driver();
     let out = d.live_faders("output").unwrap();
     let labels: Vec<&str> = out.values().map(|f| f.label.as_str()).take(2).collect();
@@ -1069,7 +1075,7 @@ fn openrig_banks_are_live_and_expand_from_a_bare_bank() {
 
 #[test]
 fn out_and_in_are_scenes_of_one_device() {
-    let mut d = FakeMcp::with_directions().driver();
+    let mut d = FakeJovee::with_directions().driver();
     assert_eq!(d.scenes().unwrap(), ["OUT", "IN"]);
     assert_eq!(d.current_scene().unwrap(), Some(0));
     assert_eq!(d.live_faders("mixer").unwrap()[&1].target, "out:24,25@hd8");
@@ -1081,26 +1087,26 @@ fn out_and_in_are_scenes_of_one_device() {
 /// A JoVee app that answers MCP but not the mixer, as the Tone does (measured 2026-11-30).
 struct NoMixer;
 
-impl Mcp for NoMixer {
-    fn connect(&mut self) -> Result<(), McpError> {
+impl Remote for NoMixer {
+    fn connect(&mut self) -> Result<(), RemoteError> {
         Ok(())
     }
 
-    fn resource(&mut self, _: &str) -> Result<Value, McpError> {
-        Err(McpError::Refused("the Tone answers no MixerState read".into()))
+    fn mixer(&mut self) -> Result<Value, RemoteError> {
+        Err(RemoteError::Refused("the Tone answers no MixerState read".into()))
     }
 
-    fn call(&mut self, _: &str, _: Value) -> Result<Value, McpError> {
-        Err(McpError::Refused("no".into()))
+    fn dispatch(&mut self, _: Value) -> Result<Vec<Value>, RemoteError> {
+        Err(RemoteError::Refused("no".into()))
     }
 }
 
 #[test]
 fn the_mixer_is_read_from_whichever_jovee_app_is_open() {
     // On 2026-11-30 JoVee Studio was open on 4133 and the bridge asked only the Rig's 4123: no JoVee bank.
-    let studio = FakeMcp::new(Server::Up);
-    let apps: Vec<Box<dyn Mcp>> =
-        vec![Box::new(FakeMcp::new(Server::Down)), Box::new(NoMixer), Box::new(studio.clone())];
+    let studio = FakeJovee::new(Server::Up);
+    let apps: Vec<Box<dyn Remote>> =
+        vec![Box::new(FakeJovee::new(Server::Down)), Box::new(NoMixer), Box::new(studio.clone())];
     let mut d = OpenRig::with(Box::new(AnyOf::new(apps)));
     assert_eq!(d.present(), Some(true));
     d.write("FRFR", from_db(-6.0)).unwrap();
@@ -1109,7 +1115,7 @@ fn the_mixer_is_read_from_whichever_jovee_app_is_open() {
 
 #[test]
 fn no_jovee_app_serving_the_mixer_is_absent() {
-    let apps: Vec<Box<dyn Mcp>> = vec![Box::new(FakeMcp::new(Server::Down)), Box::new(NoMixer)];
+    let apps: Vec<Box<dyn Remote>> = vec![Box::new(FakeJovee::new(Server::Down)), Box::new(NoMixer)];
     let mut d = OpenRig::with(Box::new(AnyOf::new(apps)));
     assert_eq!(d.present(), Some(false));
     assert!(d.read("FRFR").is_err());
@@ -1119,7 +1125,7 @@ fn no_jovee_app_serving_the_mixer_is_absent() {
 fn one_mixer_read_serves_a_whole_bank() {
     // Each MCP round trip to JoVee Studio takes ~33 ms (measured 2026-11-30): sixteen of them on a bank
     // change froze the surface for half a second.
-    let mcp = FakeMcp::new(Server::Up);
+    let mcp = FakeJovee::new(Server::Up);
     let mut d = OpenRig::cached(Box::new(mcp.clone()), Duration::from_secs(60));
     for _ in 0..8 {
         d.read("FRFR").unwrap();
@@ -1130,7 +1136,7 @@ fn one_mixer_read_serves_a_whole_bank() {
 
 #[test]
 fn a_read_after_a_write_answers_what_was_sent() {
-    let mcp = FakeMcp::new(Server::Up);
+    let mcp = FakeJovee::new(Server::Up);
     let mut d = OpenRig::cached(Box::new(mcp.clone()), Duration::from_secs(60));
     d.write("FRFR", from_db(-6.0)).unwrap();
     assert!(approx(d.read("FRFR").unwrap().unwrap(), from_db(-6.0)));
@@ -1139,7 +1145,7 @@ fn a_read_after_a_write_answers_what_was_sent() {
 
 #[test]
 fn a_fader_write_lands_from_the_writer_thread() {
-    let mcp = FakeMcp::new(Server::Up);
+    let mcp = FakeJovee::new(Server::Up);
     let mut d = OpenRig::writing_from(Box::new(mcp.clone()), Box::new(mcp.clone()));
     for db in [-20.0, -12.0, -6.0] {
         d.write("FRFR", from_db(db)).unwrap();
