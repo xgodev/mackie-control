@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use mackie_control::defaults::expand;
 use mackie_control::drivers::hd8::{self, Client, Hd8};
@@ -873,6 +874,7 @@ enum Server {
 struct Rig {
     strips: Vec<Value>,
     connects: u32,
+    reads: u32,
     alive: bool,
     server: Server,
 }
@@ -888,7 +890,7 @@ impl FakeMcp {
             json!({"id": "out:8,9@hd8", "name": "SYN-2 FX RETURN L/R (Out 9/10)", "gain_db": 0.0, "muted": false}),
             json!({"id": "out:2@hd8", "name": "SYN-2 INST IN (Out 3)", "gain_db": 0.0, "muted": false}),
         ];
-        FakeMcp(Arc::new(Mutex::new(Rig { strips, connects: 0, alive: server != Server::Restarted, server })))
+        FakeMcp(Arc::new(Mutex::new(Rig { strips, connects: 0, reads: 0, alive: server != Server::Restarted, server })))
     }
 
     /// Every strip an output, plus one input.
@@ -929,7 +931,8 @@ impl Mcp for FakeMcp {
     fn resource(&mut self, uri: &str) -> Result<Value, McpError> {
         // OpenRig became JoVee Studio and its resources moved to jovee:// (measured 2026-11-02).
         assert_eq!(uri, "jovee://mixer");
-        let r = self.rig();
+        let mut r = self.rig();
+        r.reads += 1;
         match r.server {
             Server::Down => Err(McpError::Down("connection refused".into())),
             _ if !r.alive => Err(McpError::Down("session expired".into())),
@@ -1110,4 +1113,44 @@ fn no_jovee_app_serving_the_mixer_is_absent() {
     let mut d = OpenRig::with(Box::new(AnyOf::new(apps)));
     assert_eq!(d.present(), Some(false));
     assert!(d.read("FRFR").is_err());
+}
+
+#[test]
+fn one_mixer_read_serves_a_whole_bank() {
+    // Each MCP round trip to JoVee Studio takes ~33 ms (measured 2026-11-30): sixteen of them on a bank
+    // change froze the surface for half a second.
+    let mcp = FakeMcp::new(Server::Up);
+    let mut d = OpenRig::cached(Box::new(mcp.clone()), Duration::from_secs(60));
+    for _ in 0..8 {
+        d.read("FRFR").unwrap();
+        d.read("mute:SYN-5050").unwrap();
+    }
+    assert_eq!(mcp.rig().reads, 1);
+}
+
+#[test]
+fn a_read_after_a_write_answers_what_was_sent() {
+    let mcp = FakeMcp::new(Server::Up);
+    let mut d = OpenRig::cached(Box::new(mcp.clone()), Duration::from_secs(60));
+    d.write("FRFR", from_db(-6.0)).unwrap();
+    assert!(approx(d.read("FRFR").unwrap().unwrap(), from_db(-6.0)));
+    assert_eq!(mcp.rig().reads, 1);
+}
+
+#[test]
+fn a_fader_write_lands_from_the_writer_thread() {
+    let mcp = FakeMcp::new(Server::Up);
+    let mut d = OpenRig::writing_from(Box::new(mcp.clone()), Box::new(mcp.clone()));
+    for db in [-20.0, -12.0, -6.0] {
+        d.write("FRFR", from_db(db)).unwrap();
+    }
+    let landed = || {
+        let r = mcp.rig();
+        r.strips.iter().any(|s| s["name"].as_str().unwrap().starts_with("FRFR") && s["gain_db"].as_f64() == Some(-6.0))
+    };
+    let start = std::time::Instant::now();
+    while !landed() && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(landed(), "the last value reached the mixer");
 }

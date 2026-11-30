@@ -27,7 +27,8 @@
 //! OpenRig); unity sits at 5/6 of the travel.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -216,17 +217,61 @@ pub struct OpenRig {
     ready: bool,
     /// Which of SCENES the faders show.
     pub view: usize,
+    /// The mixer as last read, and when. Every MCP round trip to JoVee Studio takes ~33 ms (measured
+    /// 2026-11-30), and a bank change asks for 16 values: one read serves them all.
+    cache: Option<(Instant, Vec<Value>)>,
+    ttl: Duration,
+    /// Fader writes go out from a thread of their own, the latest per strip, so a moving fader never waits
+    /// on a round trip. None: written in place (the tests).
+    writer: Option<Sender<(String, f64)>>,
 }
+
+/// How long a mixer read is trusted. The live bank reads it afresh once a second anyway.
+pub const FRESH: Duration = Duration::from_secs(1);
 
 impl OpenRig {
     pub fn new() -> Self {
-        let clients = URLS.iter().map(|u| Box::new(Http::new(u, TIMEOUT)) as Box<dyn Mcp>).collect();
-        OpenRig { cli: Box::new(AnyOf::new(clients)), ready: false, view: 0 }
+        let (tx, rx) = channel();
+        std::thread::spawn(move || write_from(any_app(), rx));
+        OpenRig { writer: Some(tx), ready: false, ..OpenRig::cached(any_app(), FRESH) }
     }
 
-    /// A client already connected (the tests).
+    /// A client already connected (the tests): every read asks, every write waits.
     pub fn with(cli: Box<dyn Mcp>) -> Self {
-        OpenRig { cli, ready: true, view: 0 }
+        OpenRig::cached(cli, Duration::ZERO)
+    }
+
+    /// A client already connected whose mixer read is trusted for `ttl`.
+    pub fn cached(cli: Box<dyn Mcp>, ttl: Duration) -> Self {
+        OpenRig { cli, ready: true, view: 0, cache: None, ttl, writer: None }
+    }
+
+    /// Writes through `writer` from a thread, as the bridge does (the tests).
+    pub fn writing_from(cli: Box<dyn Mcp>, writer: Box<dyn Mcp>) -> Self {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || write_from(writer, rx));
+        OpenRig { writer: Some(tx), ..OpenRig::with(cli) }
+    }
+
+    /// The strips, from the cache while it is fresh.
+    fn mixer(&mut self) -> Result<Vec<Value>> {
+        if let Some((at, strips)) = &self.cache {
+            if at.elapsed() < self.ttl {
+                return Ok(strips.clone());
+            }
+        }
+        let strips = self.retry(strips)?;
+        self.cache = Some((Instant::now(), strips.clone()));
+        Ok(strips)
+    }
+
+    /// Keep the cache saying what was just sent, so a read right after a write answers it.
+    fn remember(&mut self, id: &str, key: &str, value: Value) {
+        if let Some((_, strips)) = &mut self.cache {
+            if let Some(s) = strips.iter_mut().find(|s| text(s, "id") == id) {
+                s[key] = value;
+            }
+        }
     }
 
     /// Connect on first use -- OpenRig may start after the bridge -- and reconnect once when the session is
@@ -272,8 +317,47 @@ fn text<'a>(s: &'a Value, key: &str) -> &'a str {
     s.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn strip(c: &mut dyn Mcp, target: &str) -> Op<Value> {
-    let strips = strips(c)?;
+fn any_app() -> Box<dyn Mcp> {
+    Box::new(AnyOf::new(URLS.iter().map(|u| Box::new(Http::new(u, TIMEOUT)) as Box<dyn Mcp>).collect()))
+}
+
+/// The writer thread: waits for a write, takes every other one queued behind it, and sends only the last
+/// value of each strip.
+fn write_from(mut cli: Box<dyn Mcp>, rx: Receiver<(String, f64)>) {
+    let mut ready = false;
+    while let Ok(first) = rx.recv() {
+        let mut latest: Vec<(String, f64)> = vec![first];
+        for (id, db) in rx.try_iter() {
+            match latest.iter_mut().find(|(i, _)| *i == id) {
+                Some(w) => w.1 = db,
+                None => latest.push((id, db)),
+            }
+        }
+        for (id, db) in latest {
+            for _ in 0..2 {
+                if !ready {
+                    ready = cli.connect().is_ok();
+                }
+                match cli.call("set_mixer_fader", json!({"strip": id, "gain_db": db})) {
+                    Ok(_) => break,
+                    Err(McpError::Refused(e)) => {
+                        eprintln!("  !! openrig: {id}: {e}");
+                        break;
+                    }
+                    Err(McpError::Down(e)) => {
+                        if !ready {
+                            eprintln!("  !! openrig: {id}: {e}");
+                            break;
+                        }
+                        ready = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn strip(strips: &[Value], target: &str) -> Op<Value> {
     if let Some(s) = strips.iter().find(|s| text(s, "id") == target || text(s, "name") == target) {
         return Ok(s.clone());
     }
@@ -287,6 +371,14 @@ fn strip(c: &mut dyn Mcp, target: &str) -> Op<Value> {
             Err(Failure::Driver(Unsupported(format!("openrig: '{target}' matches {}", names.join(", ")))))
         }
     }
+}
+
+/// One strip, by id or name, as the driver's error.
+fn one(strips: &[Value], target: &str) -> Result<Value> {
+    strip(strips, target).map_err(|f| match f {
+        Failure::Driver(u) => u,
+        Failure::Mcp(McpError::Down(e) | McpError::Refused(e)) => Unsupported(format!("openrig: {e}")),
+    })
 }
 
 fn muted(s: &Value) -> bool {
@@ -328,6 +420,7 @@ impl Driver for OpenRig {
     fn live_faders(&mut self, which: &str) -> Result<BTreeMap<u32, LiveFader>> {
         let which = if which == "mixer" { SCENES[self.view].1 } else { which }.to_string();
         let all = self.retry(strips)?;
+        self.cache = Some((Instant::now(), all.clone()));
         let group = if which == "input" { "in" } else { "out" };
         Ok(all
             .iter()
@@ -349,28 +442,32 @@ impl Driver for OpenRig {
     }
 
     fn read(&mut self, target: &str) -> Result<Option<f64>> {
+        let strips = self.mixer()?;
         if let Some(name) = target.strip_prefix("mute:") {
-            return self.retry(|c| Ok(if muted(&strip(c, name)?) { 1.0 } else { 0.0 })).map(Some);
+            return Ok(Some(if muted(&one(&strips, name)?) { 1.0 } else { 0.0 }));
         }
-        self.retry(|c| Ok(from_db(strip(c, target)?.get("gain_db").and_then(Value::as_f64).unwrap_or(MIN_DB))))
-            .map(Some)
+        Ok(Some(from_db(one(&strips, target)?.get("gain_db").and_then(Value::as_f64).unwrap_or(MIN_DB))))
     }
 
     fn write(&mut self, target: &str, value: f64) -> Result<()> {
-        self.retry(|c| {
-            let id = text(&strip(c, target)?, "id").to_string();
-            c.call("set_mixer_fader", json!({"strip": id, "gain_db": to_db(value)}))?;
-            Ok(())
-        })
+        let id = text(&one(&self.mixer()?, target)?, "id").to_string();
+        let db = to_db(value);
+        match &self.writer {
+            Some(w) => drop(w.send((id.clone(), db))),
+            None => self
+                .retry(|c| c.call("set_mixer_fader", json!({"strip": id, "gain_db": db})).map_err(Into::into))
+                .map(drop)?,
+        }
+        self.remember(&id, "gain_db", json!(db));
+        Ok(())
     }
 
     fn toggle(&mut self, target: &str) -> Result<bool> {
         let target = target.strip_prefix("mute:").unwrap_or(target);
-        self.retry(|c| {
-            let s = strip(c, target)?;
-            let now = !muted(&s);
-            c.call("set_mixer_mute", json!({"strip": text(&s, "id"), "muted": now}))?;
-            Ok(now)
-        })
+        let s = one(&self.mixer()?, target)?;
+        let (id, now) = (text(&s, "id").to_string(), !muted(&s));
+        self.retry(|c| c.call("set_mixer_mute", json!({"strip": id, "muted": now})).map_err(Into::into))?;
+        self.remember(&id, "muted", json!(now));
+        Ok(now)
     }
 }
