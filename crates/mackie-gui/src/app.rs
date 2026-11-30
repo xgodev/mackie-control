@@ -16,7 +16,7 @@ use mackie_view::{Change, Command, Snapshot};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::event_loop::EventLoop;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
-use slint::{ComponentHandle, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, SharedString, VecModel};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::shown::{coalesce, HudText, Player};
@@ -348,7 +348,11 @@ fn show_panel(panel: &Panel, icon: tray_icon::Rect) {
         x = x.min(right - width - margin).max(left + margin);
     }
     let y = icon.position.y + icon.size.height as f64 + 4.0;
-    window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    // In points, not pixels: winit turns a physical position into points at the scale of the screen the
+    // window is on NOW. Last shown on the 4K screen (scale 1), 1920 px meant 1920 pt -- past the edge of
+    // the 1800 pt built-in screen -- and the panel straddled both and spun again (2026-11-30, `sample`).
+    let scale = icon_scale as f32;
+    window.set_position(LogicalPosition::new(x as f32 / scale, y as f32 / scale));
     let _ = panel.show();
     window.with_winit_window(|w| w.focus_window());
     let size = window.size();

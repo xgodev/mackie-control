@@ -8,7 +8,7 @@ use mackie_control::defaults::expand;
 use mackie_control::drivers::hd8::{self, Client, Hd8};
 use mackie_control::drivers::mac::{AppVolume, MacVolume};
 use mackie_control::drivers::media::{Media, MediaKey};
-use mackie_control::drivers::openrig::{from_db, to_db, Mcp, McpError, OpenRig};
+use mackie_control::drivers::openrig::{from_db, to_db, AnyOf, Mcp, McpError, OpenRig};
 use mackie_control::drivers::pedal::{Ampero2, AmperoClient, Mk300, Mk300Client};
 use mackie_control::drivers::{self, Driver, LiveFader};
 use mackie_control::profile::parse_str;
@@ -1017,7 +1017,7 @@ fn a_lost_session_reconnects_once_and_the_read_lands() {
 #[test]
 fn openrig_not_running_is_unsupported_not_a_crash() {
     let mut d = FakeMcp::new(Server::Down).driver();
-    assert!(d.read("FRFR").unwrap_err().0.contains("not reachable"));
+    assert!(d.read("FRFR").unwrap_err().0.contains("no JoVee app serves the mixer"));
 }
 
 #[test]
@@ -1073,4 +1073,41 @@ fn out_and_in_are_scenes_of_one_device() {
     d.load_scene(1).unwrap();
     assert_eq!(d.live_faders("mixer").unwrap(), BTreeMap::from([(1, live("in:0@hd8", "GUITARRA 1", "in"))]));
     assert!(d.load_scene(2).is_err());
+}
+
+/// A JoVee app that answers MCP but not the mixer, as the Tone does (measured 2026-11-30).
+struct NoMixer;
+
+impl Mcp for NoMixer {
+    fn connect(&mut self) -> Result<(), McpError> {
+        Ok(())
+    }
+
+    fn resource(&mut self, _: &str) -> Result<Value, McpError> {
+        Err(McpError::Refused("the Tone answers no MixerState read".into()))
+    }
+
+    fn call(&mut self, _: &str, _: Value) -> Result<Value, McpError> {
+        Err(McpError::Refused("no".into()))
+    }
+}
+
+#[test]
+fn the_mixer_is_read_from_whichever_jovee_app_is_open() {
+    // On 2026-11-30 JoVee Studio was open on 4133 and the bridge asked only the Rig's 4123: no JoVee bank.
+    let studio = FakeMcp::new(Server::Up);
+    let apps: Vec<Box<dyn Mcp>> =
+        vec![Box::new(FakeMcp::new(Server::Down)), Box::new(NoMixer), Box::new(studio.clone())];
+    let mut d = OpenRig::with(Box::new(AnyOf::new(apps)));
+    assert_eq!(d.present(), Some(true));
+    d.write("FRFR", from_db(-6.0)).unwrap();
+    assert!((to_db(d.read("FRFR").unwrap().unwrap()) + 6.0).abs() < 0.01);
+}
+
+#[test]
+fn no_jovee_app_serving_the_mixer_is_absent() {
+    let apps: Vec<Box<dyn Mcp>> = vec![Box::new(FakeMcp::new(Server::Down)), Box::new(NoMixer)];
+    let mut d = OpenRig::with(Box::new(AnyOf::new(apps)));
+    assert_eq!(d.present(), Some(false));
+    assert!(d.read("FRFR").is_err());
 }

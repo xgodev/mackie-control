@@ -1,5 +1,5 @@
 //! Responsibility: drives OpenRig through its MCP server.
-//! OpenRig, through its MCP server (`http://127.0.0.1:4123`).
+//! JoVee, through the MCP server of whichever JoVee app is open (see [`URLS`]).
 //!
 //! A fader here is one strip of OpenRig's global mixer -- the level OpenRig sends to an output (FRFR,
 //! SYN-5050, ...) or takes from an input. With the HD 8 mixer in Bypass the HD 8's own aux buses ignore
@@ -33,7 +33,18 @@ use serde_json::{json, Value};
 
 use super::{Driver, LiveFader, Result, Unsupported};
 
-pub const URL: &str = "http://127.0.0.1:4123";
+/// Where each JoVee app serves MCP: Rig, Studio, Jam, Live, Tone, Lut -- 4123 plus 10 per app, from JoVee's
+/// `AppIdentity::listen_on` (read 2026-11-30). The mixer is one for every app, so the bridge talks to
+/// whichever app is open and serves `jovee://mixer`; the Tone answers MCP but refuses that read.
+pub const URLS: [&str; 6] = [
+    "http://127.0.0.1:4123",
+    "http://127.0.0.1:4133",
+    "http://127.0.0.1:4143",
+    "http://127.0.0.1:4153",
+    "http://127.0.0.1:4163",
+    "http://127.0.0.1:4173",
+];
+pub const MIXER: &str = "jovee://mixer";
 pub const MIN_DB: f64 = -60.0;
 pub const MAX_DB: f64 = 12.0;
 pub const TIMEOUT: Duration = Duration::from_secs(2);
@@ -144,6 +155,45 @@ impl Mcp for Http {
     }
 }
 
+/// The first of several servers that serves the mixer, chosen again on every connect: the app that was open
+/// may close and another open.
+pub struct AnyOf {
+    clients: Vec<Box<dyn Mcp>>,
+    at: usize,
+}
+
+impl AnyOf {
+    pub fn new(clients: Vec<Box<dyn Mcp>>) -> Self {
+        AnyOf { clients, at: 0 }
+    }
+}
+
+impl Mcp for AnyOf {
+    fn connect(&mut self) -> std::result::Result<(), McpError> {
+        let mut last = McpError::Down("no JoVee app to ask".into());
+        for (i, c) in self.clients.iter_mut().enumerate() {
+            match c.connect().and_then(|()| c.resource(MIXER)) {
+                Ok(_) => {
+                    self.at = i;
+                    return Ok(());
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(McpError::Down(match last {
+            McpError::Down(e) | McpError::Refused(e) => e,
+        }))
+    }
+
+    fn resource(&mut self, uri: &str) -> std::result::Result<Value, McpError> {
+        self.clients[self.at].resource(uri)
+    }
+
+    fn call(&mut self, tool: &str, args: Value) -> std::result::Result<Value, McpError> {
+        self.clients[self.at].call(tool, args)
+    }
+}
+
 /// Why an operation failed: the server, or the driver itself.
 enum Failure {
     Mcp(McpError),
@@ -170,7 +220,8 @@ pub struct OpenRig {
 
 impl OpenRig {
     pub fn new() -> Self {
-        OpenRig { cli: Box::new(Http::new(URL, TIMEOUT)), ready: false, view: 0 }
+        let clients = URLS.iter().map(|u| Box::new(Http::new(u, TIMEOUT)) as Box<dyn Mcp>).collect();
+        OpenRig { cli: Box::new(AnyOf::new(clients)), ready: false, view: 0 }
     }
 
     /// A client already connected (the tests).
@@ -197,7 +248,7 @@ impl OpenRig {
                 Err(Failure::Mcp(McpError::Down(e))) => {
                     self.ready = false;
                     if attempt == 2 {
-                        return Err(Unsupported(format!("openrig: not reachable at {URL} ({e})")));
+                        return Err(Unsupported(format!("openrig: no JoVee app serves the mixer ({e})")));
                     }
                 }
             }
@@ -213,7 +264,7 @@ impl Default for OpenRig {
 }
 
 fn strips(c: &mut dyn Mcp) -> Op<Vec<Value>> {
-    let mixer = c.resource("jovee://mixer")?;
+    let mixer = c.resource(MIXER)?;
     Ok(mixer.get("strips").and_then(Value::as_array).cloned().unwrap_or_default())
 }
 
