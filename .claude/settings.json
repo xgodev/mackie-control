@@ -3,12 +3,14 @@
     "xgodev": {
       "source": {
         "source": "github",
-        "repo": "xgodev/claude-plugin"
+        "repo": "xgodev/marketplace"
       }
     }
   },
   "enabledPlugins": {
     "superpowers@claude-plugins-official": true,
-    "claude-plugin@xgodev": true
+    "dev@xgodev": true,
+    "ux-ui@xgodev": true,
+    "skill-rules@xgodev": true
   }
 }
