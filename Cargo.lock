@@ -3291,7 +3291,7 @@ dependencies = [
 
 [[package]]
 name = "mackie-control"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "hotone-ampero2",
@@ -3311,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "mackie-gui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "mackie-ui-editor",
  "mackie-ui-hud",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "mackie-ui-editor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "slint",
  "slint-build",
@@ -3331,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "mackie-ui-hud"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "slint",
  "slint-build",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "mackie-ui-panel"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "slint",
  "slint-build",
@@ -3347,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "mackie-view"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "memchr"
@@ -4532,7 +4532,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quantum-hd8"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "flate2",
  "serde_json",

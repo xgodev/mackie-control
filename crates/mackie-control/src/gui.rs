@@ -53,11 +53,35 @@ pub fn run(profile_path: &str, port: Option<&str>) -> Result<(), String> {
     mackie_gui::run(mackie_gui::Link { reader, changes: changed, commands, edit: Some(edit) })
 }
 
-/// The same command again, in place of this process: the bridge and the windows start over on the saved
-/// profile, under the same pid launchd watches.
+/// The bridge and the windows start over on the saved profile. Under launchd the process just ends and
+/// launchd (`KeepAlive`) starts a fresh one: an `exec` in place kept the pid but the menu bar icon never
+/// came back (2026-11-30). Run by hand, the same command runs again in place of this process.
 fn restart() -> Result<(), String> {
+    if under_launchd(std::env::var_os("XPC_SERVICE_NAME").as_deref()) {
+        std::process::exit(0);
+    }
     use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
     Err(format!("restart: {err}"))
+}
+
+/// Whether this process is the LaunchAgent's: launchd names it in `XPC_SERVICE_NAME`, while a terminal
+/// sets that variable to something of its own.
+fn under_launchd(service: Option<&std::ffi::OsStr>) -> bool {
+    service.is_some_and(|s| s == crate::service::LABEL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::under_launchd;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn only_the_agent_leaves_the_restart_to_launchd() {
+        assert!(under_launchd(Some(OsStr::new(crate::service::LABEL))));
+        assert!(!under_launchd(Some(OsStr::new("0"))));
+        assert!(!under_launchd(Some(OsStr::new("application.com.googlecode.iterm2.1"))));
+        assert!(!under_launchd(None));
+    }
 }
