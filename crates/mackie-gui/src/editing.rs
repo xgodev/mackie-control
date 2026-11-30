@@ -18,6 +18,8 @@ pub type Save = Box<dyn Fn(&Draft) -> Result<(), String>>;
 pub struct EditLink {
     pub draft: Draft,
     pub save: Save,
+    /// Open the editor as soon as the windows are up: the process just restarted on a save made in it.
+    pub reopen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

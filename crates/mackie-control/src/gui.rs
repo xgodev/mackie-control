@@ -43,12 +43,19 @@ pub fn run(profile_path: &str, port: Option<&str>) -> Result<(), String> {
     });
     let written = load_profile(profile_path)?;
     let path = profile_path.to_string();
+    let marker = reopen_marker(profile_path);
+    let reopen = std::fs::remove_file(&marker).is_ok();
     let edit = mackie_gui::EditLink {
         draft: editor::draft(&written),
         save: Box::new(move |draft| {
             editor::save(&path, draft)?;
+            if let Some(dir) = marker.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&marker, "");
             restart()
         }),
+        reopen,
     };
     mackie_gui::run(mackie_gui::Link { reader, changes: changed, commands, edit: Some(edit) })
 }
@@ -64,6 +71,12 @@ fn restart() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
     Err(format!("restart: {err}"))
+}
+
+/// Left by a save, so the process that starts next opens the editor again instead of leaving João with
+/// no window (2026-11-30: the editor vanishing on save read as a crash). Beside the profile's state file.
+fn reopen_marker(profile_path: &str) -> std::path::PathBuf {
+    crate::state::default_path(profile_path).with_extension("reopen-editor")
 }
 
 /// Whether this process is the LaunchAgent's: launchd names it in `XPC_SERVICE_NAME`, while a terminal
@@ -83,5 +96,12 @@ mod tests {
         assert!(!under_launchd(Some(OsStr::new("0"))));
         assert!(!under_launchd(Some(OsStr::new("application.com.googlecode.iterm2.1"))));
         assert!(!under_launchd(None));
+    }
+
+    #[test]
+    fn the_reopen_marker_sits_beside_the_state_file() {
+        let m = super::reopen_marker("/x/settings/smc-mixer.yaml");
+        assert_eq!(m.file_name().unwrap(), "smc-mixer.reopen-editor");
+        assert_eq!(m.parent(), crate::state::default_path("/x/settings/smc-mixer.yaml").parent());
     }
 }

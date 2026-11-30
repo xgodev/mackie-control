@@ -62,7 +62,18 @@ pub fn run(link: Link) -> Result<(), String> {
     // Kept alive for the life of the loop.
     let _editor = match link.edit {
         Some(edit) => {
+            let reopen = edit.reopen;
             let (editor, open_editor) = crate::editing::editor(edit)?;
+            let open_editor = Rc::new(open_editor);
+            if reopen {
+                let shown = editor.as_weak();
+                let open_editor = open_editor.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(e) = shown.upgrade() {
+                        open_editor(&e);
+                    }
+                });
+            }
             panel.set_can_edit(true);
             let weak = panel.as_weak();
             let shown = editor.as_weak();
@@ -186,6 +197,11 @@ fn select_backend() -> Result<(), String> {
 fn spawn_reader(reader: Reader, open: Arc<AtomicBool>, refreshed: Receiver<()>, snapshots: Sender<Snapshot>) {
     std::thread::spawn(move || {
         let mut read = reader();
+        // One read before the panel is ever opened: shown empty, the first panel after a start came up
+        // 120 px tall and stayed that way, with nothing to click (2026-11-30, log).
+        if snapshots.send(read()).is_err() {
+            return;
+        }
         loop {
             match refreshed.recv_timeout(REFRESH) {
                 Ok(()) => {
