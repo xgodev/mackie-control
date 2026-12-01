@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 edition = "2021"
-version = "0.4.6"
+version = "0.4.7"
 rust-version = "1.94"
 license = "MIT"
 repository = "https://github.com/xgodev/mackie-control"

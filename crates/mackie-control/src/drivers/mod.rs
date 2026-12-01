@@ -205,14 +205,17 @@ pub fn default_banks(name: &str) -> Vec<DefaultBank> {
         // volume on the second page of the same bank (2026-11-28, issue #7).
         "mk300" => pages("MK-300"),
         "ampero2" => pages("AMPERO"),
-        // One device: its outputs and its inputs are two scenes the arrows page through, not two banks
-        // (2026-10-01).
-        "openrig" => vec![DefaultBank {
-            name: "JoVee".into(),
-            live: Some("mixer".into()),
-            continues: false,
-            faders: BTreeMap::new(),
-        }],
+        // One bank, two pages: the mixer's outputs, then its inputs. JoVee's mixer has no scenes, and a
+        // scene list reading OUT / IN made João ask what scenes those were (2026-11-30).
+        "openrig" => [("output", false), ("input", true)]
+            .into_iter()
+            .map(|(live, continues)| DefaultBank {
+                name: "JoVee".into(),
+                live: Some(live.into()),
+                continues,
+                faders: BTreeMap::new(),
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }

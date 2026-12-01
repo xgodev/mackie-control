@@ -12,8 +12,8 @@
 //! 2026-11-30). JoVee's MCP server is for AI agents, not for
 //! connecting systems, so the bridge does not use it (2026-11-30).
 //!
-//! The strips change with every project and chain opened, so the driver's bank is live: its two scenes,
-//! OUT and IN, take their faders from the mixer while the bridge runs, in the order JoVee lists them, and
+//! The strips change with every project and chain opened, so the driver's bank is live: its two pages,
+//! outputs then inputs, take their faders from the mixer while the bridge runs, in the order JoVee lists them, and
 //! address each strip by its id. Nothing about them is written in a profile.
 //!
 //! Targets name a strip the way the mixer lists it: the full id (`out:24,25@coreaudio:...`), the full
@@ -237,14 +237,9 @@ impl From<RemoteError> for Failure {
 
 type Op<T> = std::result::Result<T, Failure>;
 
-/// The view the faders show: (scene name, strip direction).
-pub const SCENES: [(&str, &str); 2] = [("OUT", "output"), ("IN", "input")];
-
 pub struct OpenRig {
     cli: Box<dyn Remote>,
     ready: bool,
-    /// Which of SCENES the faders show.
-    pub view: usize,
     /// The mixer as last read, and when. Every round trip to JoVee Studio took ~33 ms over MCP (measured
     /// 2026-11-30), and a bank change asks for 16 values: one read serves them all.
     cache: Option<(Instant, Vec<Value>)>,
@@ -304,7 +299,7 @@ impl OpenRig {
 
     /// A client already connected whose mixer read is trusted for `ttl`.
     pub fn cached(cli: Box<dyn Remote>, ttl: Duration) -> Self {
-        OpenRig { cli, ready: true, view: 0, cache: None, ttl, writer: None, mirror: None }
+        OpenRig { cli, ready: true, cache: None, ttl, writer: None, mirror: None }
     }
 
     /// Writes through `writer` from a thread, as the bridge does (the tests).
@@ -515,26 +510,10 @@ impl Driver for OpenRig {
         Some(self.ready)
     }
 
-    fn scenes(&mut self) -> Result<Vec<String>> {
-        Ok(SCENES.iter().map(|(n, _)| n.to_string()).collect())
-    }
-
-    fn current_scene(&mut self) -> Result<Option<usize>> {
-        Ok(Some(self.view))
-    }
-
-    fn load_scene(&mut self, index: usize) -> Result<()> {
-        if index >= SCENES.len() {
-            return Err(Unsupported(format!("openrig: no scene {}", index + 1)));
-        }
-        self.view = index;
-        Ok(())
-    }
-
-    /// The first eight strips of one direction ("output" / "input"), as OpenRig lists them now; "mixer" is
-    /// whichever the current scene shows.
+    /// The first eight strips of one direction ("output" / "input"), as JoVee lists them now.
     fn live_faders(&mut self, which: &str) -> Result<BTreeMap<u32, LiveFader>> {
-        let which = if which == "mixer" { SCENES[self.view].1 } else { which }.to_string();
+        // "mixer" is what profiles written before the two pages asked for: the outputs.
+        let which = if which == "mixer" { "output" } else { which }.to_string();
         let all = if self.mirror.is_some() {
             self.mixer()?
         } else {

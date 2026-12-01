@@ -38,8 +38,9 @@ fn shown_name(i: usize, bank: &Bank) -> String {
         return bank.name.clone();
     }
     let own: Vec<_> = bank.driver.as_deref().map(default_banks).unwrap_or_default();
-    match own.as_slice() {
-        [one] if !one.name.is_empty() => one.name.clone(),
+    // One bank, or one bank's pages (the same name on each): that name.
+    match own.first() {
+        Some(first) if !first.name.is_empty() && own.iter().all(|b| b.name == first.name) => first.name.clone(),
         _ => bank.name.clone(),
     }
 }

@@ -1070,18 +1070,16 @@ fn openrig_banks_are_live_and_expand_from_a_bare_bank() {
     let p = expand(parse_str("banks: [{driver: openrig}]").unwrap()).unwrap();
     let banks: Vec<(&str, Option<&str>, usize)> =
         p.banks.iter().map(|b| (b.name.as_str(), b.live.as_deref(), b.faders.len())).collect();
-    assert_eq!(banks, [("JoVee", Some("mixer"), 0)]);
+    assert_eq!(banks, [("JoVee", Some("output"), 0), ("JoVee", Some("input"), 0)]);
 }
 
 #[test]
-fn out_and_in_are_scenes_of_one_device() {
+fn jovee_has_no_scenes_its_outputs_and_inputs_are_two_pages() {
     let mut d = FakeJovee::with_directions().driver();
-    assert_eq!(d.scenes().unwrap(), ["OUT", "IN"]);
-    assert_eq!(d.current_scene().unwrap(), Some(0));
-    assert_eq!(d.live_faders("mixer").unwrap()[&1].target, "out:24,25@hd8");
-    d.load_scene(1).unwrap();
-    assert_eq!(d.live_faders("mixer").unwrap(), BTreeMap::from([(1, live("in:0@hd8", "GUITARRA 1", "in"))]));
-    assert!(d.load_scene(2).is_err());
+    assert!(d.scenes().unwrap().is_empty());
+    assert_eq!(d.live_faders("output").unwrap()[&1].target, "out:24,25@hd8");
+    assert_eq!(d.live_faders("mixer").unwrap()[&1].target, "out:24,25@hd8", "older profiles get the outputs");
+    assert_eq!(d.live_faders("input").unwrap(), BTreeMap::from([(1, live("in:0@hd8", "GUITARRA 1", "in"))]));
 }
 
 /// A JoVee app that answers MCP but not the mixer, as the Tone does (measured 2026-11-30).
