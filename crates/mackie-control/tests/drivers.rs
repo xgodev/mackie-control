@@ -1160,3 +1160,75 @@ fn a_fader_write_lands_from_the_writer_thread() {
     }
     assert!(landed(), "the last value reached the mixer");
 }
+
+/// A JoVee app that hangs on every call, as a debug build being restarted did (2026-11-30).
+#[derive(Clone)]
+struct Hung(FakeJovee);
+
+impl Remote for Hung {
+    fn connect(&mut self) -> Result<(), RemoteError> {
+        self.0.connect()
+    }
+
+    fn mixer(&mut self) -> Result<Value, RemoteError> {
+        std::thread::sleep(Duration::from_secs(3));
+        self.0.mixer()
+    }
+
+    fn dispatch(&mut self, command: Value) -> Result<Vec<Value>, RemoteError> {
+        std::thread::sleep(Duration::from_secs(3));
+        self.0.dispatch(command)
+    }
+}
+
+fn eventually(what: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    while !what() && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    what()
+}
+
+#[test]
+fn the_bridge_reads_the_mixer_from_the_mirror_without_asking_jovee() {
+    let jovee = FakeJovee::new(Server::Up);
+    let mut d = OpenRig::mirroring(Box::new(jovee.clone()), Box::new(jovee.clone()), Duration::from_millis(10));
+    assert!(eventually(|| jovee.rig().reads > 0));
+    assert!(eventually(|| jovee.rig().reads > 1));
+    assert!(d.read("FRFR").is_ok());
+    assert_eq!(d.present(), Some(true));
+    let reads = jovee.rig().reads;
+    d.write("FRFR", from_db(-6.0)).unwrap();
+    assert!((to_db(d.read("FRFR").unwrap().unwrap()) - -6.0).abs() < 1e-9, "a read after a write answers it");
+    assert!(eventually(|| jovee.rig().strips.iter().any(|s| s["gain_db"].as_f64() == Some(-6.0))));
+    let was = d.read("mute:FRFR").unwrap() == Some(1.0);
+    assert_eq!(d.toggle("mute:FRFR").unwrap(), !was);
+    let frfr_muted = || {
+        jovee.rig().strips.iter().any(|s| s["name"].as_str().unwrap().starts_with("FRFR") && s["muted"] == json!(!was))
+    };
+    assert!(eventually(frfr_muted));
+    assert!(jovee.rig().reads >= reads, "reads come from the mirror thread only");
+}
+
+#[test]
+fn a_hung_jovee_never_blocks_the_bridge() {
+    let jovee = FakeJovee::new(Server::Up);
+    let hung = Hung(jovee.clone());
+    let mut d = OpenRig::mirroring(Box::new(hung.clone()), Box::new(hung), Duration::from_millis(10));
+    let start = std::time::Instant::now();
+    assert!(d.read("FRFR").is_err(), "nothing read yet: the bank is not there");
+    let _ = d.write("FRFR", 0.5);
+    let _ = d.toggle("mute:FRFR");
+    let _ = d.live_faders("mixer");
+    assert_eq!(d.present(), Some(false));
+    assert!(start.elapsed() < Duration::from_millis(100), "took {:?}", start.elapsed());
+}
+
+#[test]
+fn no_jovee_app_leaves_the_mirror_empty() {
+    let down = FakeJovee::new(Server::Down);
+    let mut d = OpenRig::mirroring(Box::new(down.clone()), Box::new(down), Duration::from_millis(10));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(d.present(), Some(false));
+    assert!(d.live_faders("mixer").unwrap_err().0.contains("no JoVee app serves the mixer"));
+}

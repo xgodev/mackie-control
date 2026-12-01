@@ -26,6 +26,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -248,19 +249,52 @@ pub struct OpenRig {
     /// 2026-11-30), and a bank change asks for 16 values: one read serves them all.
     cache: Option<(Instant, Vec<Value>)>,
     ttl: Duration,
-    /// Fader writes go out from a thread of their own, the latest per strip, so a moving fader never waits
-    /// on a round trip. None: written in place (the tests).
-    writer: Option<Sender<(String, f64)>>,
+    /// Writes go out from a thread of their own, the latest per strip, so a moving fader never waits on a
+    /// round trip. None: written in place (the tests).
+    writer: Option<Sender<(String, Value)>>,
+    /// The mixer as a thread of its own keeps reading it; None inside while no JoVee app answers. When set,
+    /// the driver never touches the network: a JoVee app that hangs or dies mid-call (a debug build being
+    /// restarted did, 2026-11-30) froze the surface for seconds while a read waited out its timeout.
+    mirror: Option<Mirror>,
 }
+
+/// The last mixer read by the mirror thread.
+pub type Mirror = Arc<Mutex<Option<Vec<Value>>>>;
+
+/// How often the mirror thread reads the mixer.
+pub const POLL: Duration = Duration::from_millis(250);
 
 /// How long a mixer read is trusted. The live bank reads it afresh once a second anyway.
 pub const FRESH: Duration = Duration::from_secs(1);
 
 impl OpenRig {
+    /// The bridge's driver: one mirror thread and one writer thread for the whole process, shared by every
+    /// instance (the bridge, the presence check).
     pub fn new() -> Self {
-        let (tx, rx) = channel();
-        std::thread::spawn(move || write_from(any_app(), rx));
-        OpenRig { writer: Some(tx), ready: false, ..OpenRig::cached(any_app(), FRESH) }
+        static SHARED: OnceLock<(Mirror, Sender<(String, Value)>)> = OnceLock::new();
+        let (mirror, tx) = SHARED.get_or_init(|| {
+            let mirror: Mirror = Arc::new(Mutex::new(None));
+            let m = mirror.clone();
+            std::thread::spawn(move || mirror_from(any_app(), m, POLL));
+            let (tx, rx) = channel();
+            std::thread::spawn(move || write_from(any_app(), rx));
+            (mirror, tx)
+        });
+        OpenRig {
+            mirror: Some(mirror.clone()),
+            writer: Some(tx.clone()),
+            ready: false,
+            ..OpenRig::cached(none(), FRESH)
+        }
+    }
+
+    /// Reads through a mirror thread on `reader` and writes through a writer thread on `writer`, as the
+    /// bridge does (the tests).
+    pub fn mirroring(reader: Box<dyn Remote>, writer: Box<dyn Remote>, every: Duration) -> Self {
+        let mirror: Mirror = Arc::new(Mutex::new(None));
+        let m = mirror.clone();
+        std::thread::spawn(move || mirror_from(reader, m, every));
+        OpenRig { mirror: Some(mirror), ..OpenRig::writing_from(none(), writer) }
     }
 
     /// A client already connected (the tests): every read asks, every write waits.
@@ -270,7 +304,7 @@ impl OpenRig {
 
     /// A client already connected whose mixer read is trusted for `ttl`.
     pub fn cached(cli: Box<dyn Remote>, ttl: Duration) -> Self {
-        OpenRig { cli, ready: true, view: 0, cache: None, ttl, writer: None }
+        OpenRig { cli, ready: true, view: 0, cache: None, ttl, writer: None, mirror: None }
     }
 
     /// Writes through `writer` from a thread, as the bridge does (the tests).
@@ -282,6 +316,13 @@ impl OpenRig {
 
     /// The strips, from the cache while it is fresh.
     fn mixer(&mut self) -> Result<Vec<Value>> {
+        if let Some(m) = &self.mirror {
+            return m
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| Unsupported("openrig: no JoVee app serves the mixer".into()));
+        }
         if let Some((at, strips)) = &self.cache {
             if at.elapsed() < self.ttl {
                 return Ok(strips.clone());
@@ -294,6 +335,12 @@ impl OpenRig {
 
     /// Keep the cache saying what was just sent, so a read right after a write answers it.
     fn remember(&mut self, id: &str, key: &str, value: Value) {
+        if let Some(m) = &self.mirror {
+            if let Some(s) = m.lock().unwrap().as_mut().and_then(|all| all.iter_mut().find(|s| text(s, "id") == id)) {
+                s[key] = value;
+            }
+            return;
+        }
         if let Some((_, strips)) = &mut self.cache {
             if let Some(s) = strips.iter_mut().find(|s| text(s, "id") == id) {
                 s[key] = value;
@@ -348,24 +395,63 @@ fn any_app() -> Box<dyn Remote> {
     Box::new(AnyOf::new(ADDRS.iter().map(|a| Box::new(Grpc::new(a, TIMEOUT)) as Box<dyn Remote>).collect()))
 }
 
+/// The mirror thread: reads the mixer every `every`, reconnecting (to whichever app is open) when a read
+/// fails, and leaves None while no app answers.
+fn mirror_from(mut cli: Box<dyn Remote>, mirror: Mirror, every: Duration) {
+    let mut ready = false;
+    loop {
+        let mut read = || -> Option<Vec<Value>> {
+            if !ready {
+                ready = cli.connect().is_ok();
+            }
+            let got = strips(cli.as_mut()).ok();
+            ready = got.is_some();
+            got
+        };
+        let mut got = read();
+        if got.is_none() {
+            got = read();
+        }
+        *mirror.lock().unwrap() = got;
+        std::thread::sleep(every);
+    }
+}
+
+/// A client for an instance that never asks JoVee itself (it has a mirror).
+fn none() -> Box<dyn Remote> {
+    struct Nobody;
+    impl Remote for Nobody {
+        fn connect(&mut self) -> std::result::Result<(), RemoteError> {
+            Err(RemoteError::Down("this driver reads through its mirror".into()))
+        }
+        fn mixer(&mut self) -> std::result::Result<Value, RemoteError> {
+            self.connect().map(|()| Value::Null)
+        }
+        fn dispatch(&mut self, _: Value) -> std::result::Result<Vec<Value>, RemoteError> {
+            self.connect().map(|()| Vec::new())
+        }
+    }
+    Box::new(Nobody)
+}
+
 /// The writer thread: waits for a write, takes every other one queued behind it, and sends only the last
 /// value of each strip.
-fn write_from(mut cli: Box<dyn Remote>, rx: Receiver<(String, f64)>) {
+fn write_from(mut cli: Box<dyn Remote>, rx: Receiver<(String, Value)>) {
     let mut ready = false;
     while let Ok(first) = rx.recv() {
-        let mut latest: Vec<(String, f64)> = vec![first];
-        for (id, db) in rx.try_iter() {
-            match latest.iter_mut().find(|(i, _)| *i == id) {
-                Some(w) => w.1 = db,
-                None => latest.push((id, db)),
+        let mut latest: Vec<(String, Value)> = vec![first];
+        for (key, command) in rx.try_iter() {
+            match latest.iter_mut().find(|(k, _)| *k == key) {
+                Some(w) => w.1 = command,
+                None => latest.push((key, command)),
             }
         }
-        for (id, db) in latest {
+        for (id, command) in latest {
             for _ in 0..2 {
                 if !ready {
                     ready = cli.connect().is_ok();
                 }
-                match cli.dispatch(set_fader(&id, db)) {
+                match cli.dispatch(command.clone()) {
                     Ok(_) => break,
                     Err(RemoteError::Refused(e)) => {
                         eprintln!("  !! openrig: {id}: {e}");
@@ -419,6 +505,9 @@ impl Driver for OpenRig {
 
     /// JoVee is there when it answers: the mixer read on the open session, else a fresh connect.
     fn present(&mut self) -> Option<bool> {
+        if let Some(m) = &self.mirror {
+            return Some(m.lock().unwrap().is_some());
+        }
         if self.ready && strips(self.cli.as_mut()).is_ok() {
             return Some(true);
         }
@@ -446,8 +535,13 @@ impl Driver for OpenRig {
     /// whichever the current scene shows.
     fn live_faders(&mut self, which: &str) -> Result<BTreeMap<u32, LiveFader>> {
         let which = if which == "mixer" { SCENES[self.view].1 } else { which }.to_string();
-        let all = self.retry(strips)?;
-        self.cache = Some((Instant::now(), all.clone()));
+        let all = if self.mirror.is_some() {
+            self.mixer()?
+        } else {
+            let all = self.retry(strips)?;
+            self.cache = Some((Instant::now(), all.clone()));
+            all
+        };
         let group = if which == "input" { "in" } else { "out" };
         Ok(all
             .iter()
@@ -480,7 +574,7 @@ impl Driver for OpenRig {
         let id = text(&one(&self.mixer()?, target)?, "id").to_string();
         let db = to_db(value);
         match &self.writer {
-            Some(w) => drop(w.send((id.clone(), db))),
+            Some(w) => drop(w.send((format!("fader:{id}"), set_fader(&id, db)))),
             None => self.retry(|c| c.dispatch(set_fader(&id, db)).map_err(Into::into)).map(drop)?,
         }
         self.remember(&id, "gain_db", json!(db));
@@ -491,7 +585,10 @@ impl Driver for OpenRig {
         let target = target.strip_prefix("mute:").unwrap_or(target);
         let s = one(&self.mixer()?, target)?;
         let (id, now) = (text(&s, "id").to_string(), !muted(&s));
-        self.retry(|c| c.dispatch(set_mute(&id, now)).map_err(Into::into))?;
+        match &self.writer {
+            Some(w) => drop(w.send((format!("mute:{id}"), set_mute(&id, now)))),
+            None => self.retry(|c| c.dispatch(set_mute(&id, now)).map_err(Into::into)).map(drop)?,
+        }
         self.remember(&id, "muted", json!(now));
         Ok(now)
     }
