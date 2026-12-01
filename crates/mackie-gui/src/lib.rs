@@ -3,6 +3,7 @@
 mod app;
 mod editing;
 mod icon;
+pub mod screens;
 pub mod shown;
 
 pub use app::{run, Link, Reader};

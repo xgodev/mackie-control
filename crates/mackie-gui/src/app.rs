@@ -19,6 +19,7 @@ use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, SharedString, VecModel};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+use crate::screens::{self, Screen};
 use crate::shown::{coalesce, HudText, Player};
 
 /// How often the main thread looks at what came in.
@@ -316,50 +317,65 @@ fn fill_panel(panel: &Panel, s: &Snapshot) {
     }
 }
 
-/// Under the icon, centred on it, placed before it is shown.
+/// Every screen in points, with its scale.
+fn screens_of(w: &slint::winit_030::winit::window::Window) -> Vec<(Screen, f64)> {
+    w.available_monitors()
+        .map(|m| {
+            let (p, z, s) = (m.position(), m.size(), m.scale_factor());
+            let screen = Screen {
+                x: p.x as f64 / s,
+                y: p.y as f64 / s,
+                width: z.width as f64 / s,
+                height: z.height as f64 / s,
+            };
+            (screen, s)
+        })
+        .collect()
+}
+
+/// The screen under the mouse pointer: the one João is using (see [`crate::screens`]).
+fn active(screens: &[(Screen, f64)]) -> Option<usize> {
+    let (x, y) = screens::pointer()?;
+    let list: Vec<Screen> = screens.iter().map(|(s, _)| *s).collect();
+    screens::under(&list, x, y)
+}
+
+/// Under the icon of the screen the pointer is on, placed before it is shown.
 ///
 /// Shown first and moved after, the window opened on whichever screen it was last on, was measured at that
 /// screen's scale, and then landed across two screens of different scale: macOS sent scale changes back
 /// and forth and the main thread spun on them, the panel stuck empty (measured 2026-11-28, `sample`).
 fn show_panel(panel: &Panel, icon: tray_icon::Rect) {
     let window = panel.window();
-    let logical = window.size().width as f64 / window.scale_factor() as f64;
-    // The icon's screen, as (left, right, scale) in physical pixels.
-    let screen = window
-        .with_winit_window(|w| {
-            w.available_monitors()
-                .find(|m| {
-                    let (p, s) = (m.position(), m.size());
-                    let (x, y) = (icon.position.x, icon.position.y);
-                    x >= p.x as f64
-                        && x < p.x as f64 + s.width as f64
-                        && y >= p.y as f64
-                        && y < p.y as f64 + s.height as f64
-                })
-                .map(|m| (m.position().x as f64, m.position().x as f64 + m.size().width as f64, m.scale_factor()))
-        })
-        .flatten();
-    let icon_scale = screen.map(|(_, _, s)| s).unwrap_or(window.scale_factor() as f64);
-    let width = logical * icon_scale;
-    let mut x = icon.position.x + icon.size.width as f64 / 2.0 - width / 2.0;
-    // Wholly on that screen: a panel over the edge of a screen of another scale spins the same way.
-    if let Some((left, right, _)) = screen {
-        let margin = 8.0 * icon_scale;
-        x = x.min(right - width - margin).max(left + margin);
-    }
-    let y = icon.position.y + icon.size.height as f64 + 4.0;
+    let width = window.size().width as f64 / window.scale_factor() as f64;
     // In points, not pixels: winit turns a physical position into points at the scale of the screen the
     // window is on NOW. Last shown on the 4K screen (scale 1), 1920 px meant 1920 pt -- past the edge of
     // the 1800 pt built-in screen -- and the panel straddled both and spun again (2026-11-30, `sample`).
-    let scale = icon_scale as f32;
-    window.set_position(LogicalPosition::new(x as f32 / scale, y as f32 / scale));
+    let placed = window
+        .with_winit_window(|w| {
+            let screens = screens_of(w);
+            // The icon's own screen, found in the physical pixels the icon is reported in.
+            let (icon_screen, icon_scale) = *screens.iter().find(|(s, scale)| {
+                s.contains(icon.position.x / scale, icon.position.y / scale)
+            })?;
+            let target = active(&screens).map(|i| screens[i].0).unwrap_or(icon_screen);
+            let centre = (icon.position.x + icon.size.width as f64 / 2.0) / icon_scale;
+            let x = screens::panel_x(&icon_screen, centre, &target, width, 8.0);
+            let below = (icon.position.y + icon.size.height as f64) / icon_scale - icon_screen.y + 2.0;
+            Some((x, target.y + below, target))
+        })
+        .flatten();
+    if let Some((x, y, _)) = placed {
+        window.set_position(LogicalPosition::new(x as f32, y as f32));
+    }
     let _ = panel.show();
     window.with_winit_window(|w| w.focus_window());
     let size = window.size();
     eprintln!(
-        "panel: shown at {x:.0},{y:.0}, {}x{}, screen {screen:?}, visible {}",
+        "panel: shown at {placed:?}, {}x{}, pointer {:?}, visible {}",
         size.width,
         size.height,
+        screens::pointer(),
         window.is_visible()
     );
 }
@@ -373,15 +389,23 @@ fn show_hud(hud: &Hud, text: &HudText) {
     hud.set_has_level(text.level.is_some());
     hud.set_level(text.level.unwrap_or(0.0) as f32);
     hud.set_visible_now(true);
+    // Placed before it is shown (once the window exists) and again after, for the very first show.
+    place_hud(hud);
     let _ = hud.show();
+    place_hud(hud);
+}
+
+/// Top-right corner of the screen the pointer is on, in points (see [`show_panel`] for why points).
+fn place_hud(hud: &Hud) {
+    let width = hud.window().size().width as f64 / hud.window().scale_factor() as f64;
     hud.window().with_winit_window(|w| {
         let _ = w.set_cursor_hittest(false);
-        let Some(screen) = w.current_monitor().or_else(|| w.primary_monitor()) else { return };
-        let scale = screen.scale_factor();
-        let width = w.outer_size().width as f64;
-        let x = screen.position().x as f64 + screen.size().width as f64 - width - HUD_MARGIN * scale;
-        let y = screen.position().y as f64 + (MENU_BAR + HUD_MARGIN) * scale;
-        w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y));
+        let screens = screens_of(w);
+        let Some(i) = active(&screens).or_else(|| (!screens.is_empty()).then_some(0)) else { return };
+        let screen = screens[i].0;
+        let x = screen.right() - width - HUD_MARGIN;
+        let y = screen.y + MENU_BAR + HUD_MARGIN;
+        w.set_outer_position(slint::winit_030::winit::dpi::LogicalPosition::new(x, y));
     });
 }
 
