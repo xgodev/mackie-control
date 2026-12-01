@@ -42,6 +42,10 @@ when their value is sent, encoder detents are summed and applied on the drain,
 and anything polled (transport lamps) is asked once per target, once a second,
 off the MIDI thread. A single 117 ms AppleScript call per fader made the
 Spotify bank feel a second late (2026-09-22, `docs/bridge.md`).
+A driver that talks to another app over the network reads it from a mirror a
+thread of its own keeps fresh, and writes from a writer thread: a cache with
+a network fallback still waits out the timeout when that app hangs (the JoVee
+bank froze the surface that way on 2026-11-30, "continua travando").
 
 ## When João names a physical thing, light it — do not argue the name
 The indicator lamp took a dozen rounds on 2026-09-22 because "the LED under
