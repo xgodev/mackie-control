@@ -105,7 +105,7 @@ read them before making a claim about his rig, not after.
 The bridge runs as a LaunchAgent (`mackie service install PROFILE`), not in a
 terminal. A pushed change is not live until it is installed and the service
 restarted, so every push here is followed by:
-`CARGO_TARGET_DIR="/Volumes/MACBOOK EXTERNO/workspaces/.cache/cargo-target-mackie" cargo install -q --locked --force --path crates/mackie-control && ~/.cargo/bin/mackie service restart`,
+`CARGO_TARGET_DIR="/Volumes/MACBOOK EXTERNO/workspaces/.cache/target/mackie" cargo install -q --locked --force --path crates/mackie-control && ~/.cargo/bin/mackie service restart`,
 then `~/.cargo/bin/mackie service status` and a look at `~/Library/Logs/mackie-control.log`.
 The LaunchAgent runs `~/.cargo/bin/mackie` (the Python version was retired on
 2026-10-27).
